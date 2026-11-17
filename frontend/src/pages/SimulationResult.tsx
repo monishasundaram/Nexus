@@ -149,6 +149,15 @@ function View({ sim, snap }: { sim: SimulationDetail; snap: Snapshot }) {
             </ul>
           </section>
 
+          {snap.modification_labels && snap.modification_labels.length > 0 && (
+            <section className="rounded-xl border border-plasma/40 bg-card p-3">
+              <h2 className="mb-1 text-sm font-medium">Interventions applied to a copy of the environment ({snap.modification_labels.length})</h2>
+              <ul className="list-disc space-y-0.5 pl-5 text-sm text-slate-300">
+                {snap.modification_labels.map((m, i) => <li key={i}>{m}</li>)}
+              </ul>
+              <p className="mt-1 text-xs text-slate-500">The saved environment was not changed. New nodes are marked NEW in the graph.</p>
+            </section>
+          )}
           <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
             <span>Showing the steady state at t={hours(result.evaluated_at)} (peak impact).</span>
             <label className="flex items-center gap-1.5">

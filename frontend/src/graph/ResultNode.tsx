@@ -14,7 +14,10 @@ export default function ResultNode({ data }: NodeProps<ResultFlowNode>) {
     >
       <span className="absolute left-0 top-0 h-full w-1.5 rounded-l-md" style={{ background: CATEGORY_COLORS[r.category] }} />
       <Handle type="target" position={Position.Left} isConnectable={false} style={{ background: '#22D3EE' }} />
-      <div className="truncate font-medium text-slate-100">{r.name}</div>
+      <div className="flex items-center justify-between gap-1">
+        <span className="truncate font-medium text-slate-100">{r.name}</span>
+        {data.snap.added && <span className="shrink-0 rounded bg-plasma/30 px-1 text-[10px] text-plasma">NEW</span>}
+      </div>
       <div className="mt-1 flex items-center gap-1.5 text-slate-400">
         <span className="h-2 w-2 rounded-full" style={{ background: STATE_COLORS[r.state] }} />
         <span className="capitalize">{r.state}</span>

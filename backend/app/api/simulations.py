@@ -1,4 +1,5 @@
 import copy
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
@@ -15,6 +16,7 @@ from .common import commit
 from .scenarios import get_scenario_or_404
 
 router = APIRouter()
+log = logging.getLogger("nexus")
 
 RESULT_KEYS = ("capacity", "unserved", "timeline", "events", "solver", "evaluated_at", "formula", "limitations")
 
@@ -114,10 +116,13 @@ def run_scenario(sid: int, db: Session = Depends(get_db)):
         result = run_simulation(snap["nodes"], snap["edges"], snap["events"])
     except ModificationError as exc:
         raise HTTPException(422, f"The scenario cannot be simulated: {exc}")
+    except SimulationInputError as exc:
+        raise HTTPException(422, f"The scenario cannot be simulated: {exc}")
     except SimulationLimitError as exc:
         _record_failure(db, scenario, snap, str(exc))
         raise HTTPException(422, str(exc))
     except Exception:
+        log.exception("Unexpected error while simulating scenario %s", sid)
         _record_failure(db, scenario, snap, "Unexpected internal error while simulating.")
         raise HTTPException(500, "The simulation failed unexpectedly. Nothing was changed.")
 

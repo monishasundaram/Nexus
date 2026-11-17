@@ -96,6 +96,18 @@ export default function Dashboard() {
           </section>
 
           <section className="rounded-xl bg-card border border-white/10 p-4">
+            <h2 className="font-medium mb-2">Recent scenario comparisons</h2>
+            {data.recent_comparisons.length === 0
+              ? <p className="text-sm text-slate-400">No comparisons yet. Compare two simulations in <Link to="/compare" className="text-accent underline">Compare</Link>.</p>
+              : data.recent_comparisons.map((c) => (
+                <div key={c.id} className="py-1 text-sm">
+                  {c.available
+                    ? <Link to={`/compare/${c.id}`} className="hover:text-accent">{c.labels.join(' vs ')}</Link>
+                    : <span className="text-slate-500">{c.labels.join(' vs ')} (unavailable)</span>}
+                  <div className="text-xs text-slate-500">{formatDate(c.created_at)}</div>
+                </div>))}
+          </section>
+          <section className="rounded-xl bg-card border border-white/10 p-4">
             <h2 className="font-medium mb-2">Infrastructure categories</h2>
             {data.category_distribution.map((c) => (
               <div key={c.category} className="flex justify-between text-sm py-1">

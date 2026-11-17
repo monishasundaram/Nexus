@@ -108,6 +108,8 @@ export interface Scenario {
   events: ScenarioEvent[]
   simulation_count: number
   environment_name: string
+  modifications: Modification[]
+  modification_labels: string[]
 }
 
 export interface ScenarioIssue {
@@ -277,6 +279,8 @@ export interface SnapNode {
   meta: Record<string, unknown>
   pos_x?: number
   pos_y?: number
+  added?: boolean
+  modified?: boolean
 }
 
 export interface SnapEdge {
@@ -286,6 +290,8 @@ export interface SnapEdge {
   relationship_type: Relationship
   strength: number
   capacity: number | null
+  added?: boolean
+  modified?: boolean
 }
 
 export interface Snapshot {
@@ -301,4 +307,99 @@ export interface Snapshot {
     start_time: number
     duration: number | null
   }[]
+  modifications?: Modification[]
+  modification_labels?: string[]
+}
+
+
+// ---------- interventions (modifications on a scenario version) ----------
+export type Modification =
+  | { type: 'set_capacity'; node_id: number; capacity: number }
+  | { type: 'reduce_demand'; node_id: number; reduce_pct: number }
+  | { type: 'add_node'; key: string; name: string; category: Category; capacity: number; importance: number; unit: string }
+  | { type: 'add_edge'; source: number | string; destination: number | string; relationship_type: Relationship; strength: number }
+  | { type: 'set_edge'; edge_id: number; strength?: number; relationship_type?: Relationship }
+
+// ---------- comparisons ----------
+export interface CompareSim {
+  id: number
+  label: string
+  scenario_id: number
+  scenario_name: string
+  scenario_version: number
+  environment_id: number
+  environment_name: string
+  model_version: string
+  started_at: string
+  evaluated_at: number
+  events: string[]
+  modifications: string[]
+}
+
+export interface MetricRow {
+  key: string
+  label: string
+  values: (number | null)[]
+  lower_is_better: boolean
+  best: number[]
+}
+
+export interface UnservedRow {
+  key: string
+  baseline: (number | null)[]
+  scenario: (number | null)[]
+}
+
+export interface CategoryRow {
+  category: string
+  values: (number | null)[]
+}
+
+export interface NodeDiffRow {
+  node_id: number
+  name: string
+  category: Category
+  importance: number
+  in_all: boolean
+  baseline_levels: (number | null)[]
+  levels: (number | null)[]
+  states: (State | null)[]
+  impacts: (string | null)[]
+  spread: number
+}
+
+export interface Explanation {
+  simulation_id: number
+  reference_id: number
+  headline: string
+  details: string[]
+}
+
+export interface CompareWarning {
+  level: 'warning' | 'info'
+  code: string
+  message: string
+}
+
+export interface Comparison {
+  id: number
+  created_at: string
+  simulations: CompareSim[]
+  reference_id: number
+  common_node_count: number
+  metrics: MetricRow[]
+  unserved: UnservedRow[]
+  categories: CategoryRow[]
+  nodes: NodeDiffRow[]
+  explanations: Explanation[]
+  warnings: CompareWarning[]
+  notes: string[]
+}
+
+export interface ComparisonSummary {
+  id: number
+  created_at: string
+  simulation_ids: number[]
+  labels: string[]
+  available: boolean
 }

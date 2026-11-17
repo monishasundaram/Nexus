@@ -69,4 +69,5 @@ export interface DashboardData {
   category_distribution: { category: string; count: number }[]
   most_affected_nodes: { name: string; category: string; count: number }[]
   runs_counted: number
+    recent_comparisons: { id: number; created_at: string; simulation_ids: number[]; labels: string[]; available: boolean }[]
 }

@@ -46,7 +46,7 @@ def _present(db: Session, scenarios: list[Scenario]) -> list[ScenarioOut]:
             .group_by(Simulation.scenario_id))}
         env_ids = list({s.environment_id for s in scenarios})
         names = {e.id: e.name for e in db.scalars(select(Environment).where(Environment.id.in_(env_ids)))}
-        out = []
+    out = []
     graphs: dict[int, tuple[list[dict], list[dict]]] = {}
     for s in scenarios:
         o = ScenarioOut.model_validate(s)

@@ -1,9 +1,12 @@
 import { Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
+import Compare from './pages/Compare'
+import ComparisonView from './pages/ComparisonView'
 import Dashboard from './pages/Dashboard'
 import EnvironmentEditor from './pages/EnvironmentEditor'
 import Environments from './pages/Environments'
 import Explorer from './pages/Explorer'
+import Interventions from './pages/Interventions'
 import Placeholder from './pages/Placeholder'
 import Results from './pages/Results'
 import ScenarioEditor from './pages/ScenarioEditor'
@@ -11,7 +14,6 @@ import Scenarios from './pages/Scenarios'
 import SimulationResult from './pages/SimulationResult'
 
 const pages: [string, string, number][] = [
-  ['compare', 'Scenario Comparison', 6], ['interventions', 'Intervention Planner', 6],
   ['sensitivity', 'Sensitivity Analysis', 7], ['reports', 'Reports', 8],
 ]
 
@@ -27,6 +29,9 @@ export default function App() {
         <Route path="scenarios/:scenarioId" element={<ScenarioEditor />} />
         <Route path="results" element={<Results />} />
         <Route path="results/:simId" element={<SimulationResult />} />
+        <Route path="compare" element={<Compare />} />
+        <Route path="compare/:cid" element={<ComparisonView />} />
+        <Route path="interventions" element={<Interventions />} />
         {pages.map(([path, title, phase]) => (
           <Route key={path} path={path} element={<Placeholder title={title} phase={phase} />} />
         ))}
