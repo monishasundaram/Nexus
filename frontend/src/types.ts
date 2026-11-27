@@ -403,3 +403,167 @@ export interface ComparisonSummary {
   labels: string[]
   available: boolean
 }
+
+// ---------- sensitivity and uncertainty analysis (Phase 7) ----------
+export type ParamKind = 'capacity' | 'demand_pct' | 'strength' | 'event_duration' | 'event_pct'
+
+export interface ParamCatalog {
+  nodes: { id: number; name: string; category: Category; capacity: number; unit: string; has_demand: boolean }[]
+  edges: { id: number; label: string; relationship_type: string; strength: number }[]
+  events: {
+    id: number
+    label: string
+    event_type: string
+    duration: number | null
+    can_vary_duration: boolean
+    pct: number | null
+    can_vary_pct: boolean
+  }[]
+  kinds: { kind: ParamKind; label: string; target: 'node' | 'edge' | 'event'; hint: string }[]
+}
+
+export interface RunMetrics {
+  impact_score: number
+  affected_nodes: number
+  failed_nodes: number
+  degraded_nodes: number
+  impact_hours: number
+  recovered_at: number | null
+  peak_time: number
+  unserved: Record<string, number>
+  baseline_unserved: Record<string, number>
+}
+
+export type Trend = 'flat' | 'increasing' | 'decreasing' | 'non-monotone'
+
+export interface SweepPoint {
+  value: number
+  metrics: RunMetrics
+  node_levels: Record<string, number>
+}
+
+export interface SweepParamResult {
+  kind: ParamKind
+  target_id: number
+  label: string
+  unit: string
+  baseline_value: number | null
+  points: SweepPoint[]
+  summary: {
+    score_min: number
+    score_max: number
+    score_range: number
+    affected_range: number
+    trend: Trend
+    largest_step: { between: [number, number]; score_change: number } | null
+  }
+}
+
+export interface AnalysisBaseline {
+  metrics: RunMetrics
+  node_levels: Record<string, number>
+}
+
+export interface SweepResult {
+  kind: 'sweep'
+  runs: number
+  baseline: AnalysisBaseline
+  parameters: SweepParamResult[]
+  ranking: { label: string; kind: ParamKind; target_id: number; score_range: number; affected_range: number; trend: Trend }[]
+  notes: string[]
+  warnings: SimWarning[]
+}
+
+export interface Stats {
+  n: number
+  mean: number
+  std: number
+  min: number
+  p5: number
+  p25: number
+  p50: number
+  p75: number
+  p95: number
+  max: number
+}
+
+export interface Distribution {
+  type: 'uniform' | 'triangular'
+  low: number
+  high: number
+  mode?: number
+}
+
+export interface MonteCarloResult {
+  kind: 'monte_carlo'
+  seed: number
+  runs: number
+  distributions: {
+    kind: ParamKind
+    target_id: number
+    label: string
+    unit: string
+    baseline_value: number | null
+    distribution: Distribution
+  }[]
+  baseline: AnalysisBaseline
+  stats: {
+    impact_score: Stats
+    affected_nodes: Stats
+    failed_nodes: Stats
+    degraded_nodes: Stats
+    impact_hours: Stats
+    unserved: Record<string, Stats>
+    restored: { share: number; stats: Stats | null }
+  }
+  histogram: { edges: number[]; counts: number[] }
+  correlations: { label: string; pearson: number | null }[]
+  nodes: { node_id: number; name: string; share_affected: number; share_failed: number; mean_level: number }[]
+  samples: { run: number; values: number[]; impact_score: number }[]
+  notes: string[]
+  warnings: SimWarning[]
+}
+
+export interface AnalysisHead {
+  id: number
+  scenario_id: number
+  scenario_name: string | null
+  scenario_version: number
+  kind: 'sweep' | 'monte_carlo'
+  status: 'completed' | 'failed'
+  model_version: string
+  error_summary: string | null
+  created_at: string
+  completed_at: string | null
+}
+
+export interface AnalysisSummary extends AnalysisHead {
+  headline: {
+    parameters: number
+    runs: number
+    top_parameter?: string | null
+    top_score_range?: number | null
+    seed?: number
+    score_mean?: number
+    score_p5?: number
+    score_p95?: number
+  } | null
+}
+
+export interface Analysis extends AnalysisHead {
+  config: Record<string, unknown>
+  result: SweepResult | MonteCarloResult | null
+  environment: { id: number; name: string; model_version: string; is_demo: boolean }
+  scenario: { id: number; name: string; version: number; description: string; assumptions: string[] }
+  nodes: { id: number; name: string; category: Category }[]
+}
+
+export interface SweepBody {
+  parameters: { kind: ParamKind; target_id: number; values: number[] }[]
+}
+
+export interface MonteCarloBody {
+  seed: number
+  runs: number
+  parameters: { kind: ParamKind; target_id: number; distribution: Distribution }[]
+}

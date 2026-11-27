@@ -1,5 +1,6 @@
 import { Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
+import AnalysisView from './pages/AnalysisView'
 import Compare from './pages/Compare'
 import ComparisonView from './pages/ComparisonView'
 import Dashboard from './pages/Dashboard'
@@ -11,10 +12,11 @@ import Placeholder from './pages/Placeholder'
 import Results from './pages/Results'
 import ScenarioEditor from './pages/ScenarioEditor'
 import Scenarios from './pages/Scenarios'
+import Sensitivity from './pages/Sensitivity'
 import SimulationResult from './pages/SimulationResult'
 
 const pages: [string, string, number][] = [
-  ['sensitivity', 'Sensitivity Analysis', 7], ['reports', 'Reports', 8],
+  ['reports', 'Reports', 8],
 ]
 
 export default function App() {
@@ -32,6 +34,8 @@ export default function App() {
         <Route path="compare" element={<Compare />} />
         <Route path="compare/:cid" element={<ComparisonView />} />
         <Route path="interventions" element={<Interventions />} />
+        <Route path="sensitivity" element={<Sensitivity />} />
+        <Route path="sensitivity/:analysisId" element={<AnalysisView />} />
         {pages.map(([path, title, phase]) => (
           <Route key={path} path={path} element={<Placeholder title={title} phase={phase} />} />
         ))}

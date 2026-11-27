@@ -1,0 +1,3675 @@
+diff --git a/backend/app/api/analyses.py b/backend/app/api/analyses.py
+new file mode 100644
+index 0000000..c6d8d41
+--- /dev/null
++++ b/backend/app/api/analyses.py
+@@ -0,0 +1,145 @@
++import logging
++
++from fastapi import APIRouter, Depends, HTTPException, Query
++from sqlalchemy import select
++from sqlalchemy.orm import Session
++
++from ..config import MAX_ANALYSIS_SECONDS, MODEL_VERSION
++from ..database import get_db
++from ..engine.modifications import ModificationError
++from ..engine.sensitivity import (AnalysisInputError, AnalysisLimitError, list_parameters, run_monte_carlo,
++                                  run_sweep)
++from ..models import Analysis, Scenario, utcnow
++from ..schemas import MonteCarloIn, SweepIn
++from .common import commit
++from .scenarios import get_scenario_or_404
++from .simulations import _apply_intervention, _snapshot
++
++router = APIRouter()
++log = logging.getLogger("nexus")
++
++KEEP_FROM_SNAPSHOT = ("environment", "scenario", "nodes", "edges", "events", "base_hash", "modification_labels")
++
++
++def _effective_snapshot(db: Session, scenario: Scenario) -> dict:
++    """The graph and events of a FINAL scenario version, with its interventions applied (on copies)."""
++    if scenario.status != "final":
++        raise HTTPException(409, "Finalize this scenario version before analysing it, "
++                                 "so the analysis stays tied to an exact version.")
++    snap = _snapshot(db, scenario)
++    try:
++        _apply_intervention(snap, scenario.modifications or [])
++    except ModificationError as exc:
++        raise HTTPException(422, f"The scenario cannot be analysed: {exc}")
++    return {k: snap[k] for k in KEEP_FROM_SNAPSHOT if k in snap}
++
++
++def _head(a: Analysis, scenario_name: str | None = None) -> dict:
++    snap = a.snapshot or {}
++    return {"id": a.id, "scenario_id": a.scenario_id,
++            "scenario_name": scenario_name or snap.get("scenario", {}).get("name"),
++            "scenario_version": a.scenario_version, "kind": a.kind, "status": a.status,
++            "model_version": a.model_version, "error_summary": a.error_summary,
++            "created_at": a.created_at.isoformat(),
++            "completed_at": a.completed_at.isoformat() if a.completed_at else None}
++
++
++def _summary(a: Analysis) -> dict:
++    row, res = _head(a), a.result
++    if res is None:
++        row["headline"] = None
++    elif a.kind == "sweep":
++        top = res["ranking"][0] if res["ranking"] else None
++        row["headline"] = {"parameters": len(res["parameters"]), "runs": res["runs"],
++                           "top_parameter": top["label"] if top else None,
++                           "top_score_range": top["score_range"] if top else None}
++    else:
++        s = res["stats"]["impact_score"]
++        row["headline"] = {"parameters": len(res["distributions"]), "runs": res["runs"], "seed": res["seed"],
++                           "score_mean": s["mean"], "score_p5": s["p5"], "score_p95": s["p95"]}
++    return row
++
++
++def _present(a: Analysis) -> dict:
++    snap = a.snapshot
++    return {**_head(a), "config": a.config, "result": a.result,
++            "environment": snap["environment"], "scenario": snap["scenario"],
++            "nodes": [{"id": n["id"], "name": n["name"], "category": n["category"]} for n in snap["nodes"]]}
++
++
++def _get_or_404(db: Session, aid: int) -> Analysis:
++    a = db.get(Analysis, aid)
++    if a is None:
++        raise HTTPException(404, "Analysis not found")
++    return a
++
++
++def _record_failure(db: Session, scenario: Scenario, kind: str, config: dict, snap: dict, message: str) -> None:
++    db.add(Analysis(scenario_id=scenario.id, scenario_version=scenario.version, kind=kind, status="failed",
++                    config=config, snapshot=snap, result=None, model_version=MODEL_VERSION,
++                    error_summary=message[:500], completed_at=utcnow()))
++    commit(db)
++
++
++def _execute(db: Session, scenario: Scenario, kind: str, config: dict, runner) -> dict:
++    snap = _effective_snapshot(db, scenario)
++    try:
++        result = runner(snap)
++    except AnalysisInputError as exc:      # the request is wrong: store nothing
++        raise HTTPException(422, "The analysis cannot run: " + "; ".join(exc.messages))
++    except AnalysisLimitError as exc:      # the request is too big: keep a failed row so the attempt is visible
++        _record_failure(db, scenario, kind, config, snap, str(exc))
++        raise HTTPException(422, str(exc))
++    except Exception:
++        log.exception("Unexpected error in %s analysis of scenario %s", kind, scenario.id)
++        _record_failure(db, scenario, kind, config, snap, "Unexpected internal error during the analysis.")
++        raise HTTPException(500, "The analysis failed unexpectedly. Nothing was changed.")
++    row = Analysis(scenario_id=scenario.id, scenario_version=scenario.version, kind=kind, status="completed",
++                   config=config, snapshot=snap, result=result, model_version=MODEL_VERSION,
++                   completed_at=utcnow())
++    db.add(row)
++    commit(db)
++    db.refresh(row)
++    return _present(row)
++
++
++@router.get("/scenarios/{sid}/parameters")
++def get_parameters(sid: int, db: Session = Depends(get_db)):
++    snap = _effective_snapshot(db, get_scenario_or_404(db, sid))
++    return list_parameters(snap["nodes"], snap["edges"], snap["events"])
++
++
++@router.post("/scenarios/{sid}/sensitivity", status_code=201)
++def run_sensitivity(sid: int, body: SweepIn, db: Session = Depends(get_db)):
++    scenario = get_scenario_or_404(db, sid)
++    config = body.model_dump()
++    return _execute(db, scenario, "sweep", config, lambda snap: run_sweep(
++        snap["nodes"], snap["edges"], snap["events"], config["parameters"], max_seconds=MAX_ANALYSIS_SECONDS))
++
++
++@router.post("/scenarios/{sid}/monte-carlo", status_code=201)
++def run_uncertainty(sid: int, body: MonteCarloIn, db: Session = Depends(get_db)):
++    scenario = get_scenario_or_404(db, sid)
++    config = body.model_dump(exclude_none=True)
++    return _execute(db, scenario, "monte_carlo", config, lambda snap: run_monte_carlo(
++        snap["nodes"], snap["edges"], snap["events"], config["parameters"], seed=config["seed"],
++        runs=config["runs"], max_seconds=MAX_ANALYSIS_SECONDS))
++
++
++@router.get("/analyses")
++def list_analyses(scenario_id: int | None = None, limit: int = Query(50, ge=1, le=200), db: Session = Depends(get_db)):
++    q = select(Analysis).order_by(Analysis.created_at.desc(), Analysis.id.desc()).limit(limit)
++    if scenario_id is not None:
++        q = q.where(Analysis.scenario_id == scenario_id)
++    return [_summary(a) for a in db.scalars(q)]
++
++
++@router.get("/analyses/{aid}")
++def get_analysis(aid: int, db: Session = Depends(get_db)):
++    return _present(_get_or_404(db, aid))
++
++
++@router.delete("/analyses/{aid}", status_code=204)
++def delete_analysis(aid: int, db: Session = Depends(get_db)):
++    db.delete(_get_or_404(db, aid))
++    commit(db)
+diff --git a/backend/app/config.py b/backend/app/config.py
+index 62ea626..347b3e3 100644
+--- a/backend/app/config.py
++++ b/backend/app/config.py
+@@ -10,4 +10,9 @@ MAX_NODES = 500
+ MAX_EDGES = 2000
+ MAX_EVENTS = 50        # events per scenario
+ MAX_TIME = 10_000.0    # largest allowed start time or duration (hours)
+-MAX_MODIFICATIONS = 30  # intervention modifications per scenario
+\ No newline at end of file
++MAX_MODIFICATIONS = 30  # intervention modifications per scenario
++
++# Sensitivity / uncertainty analysis limits
++MAX_SWEEP_RUNS = 100     # engine runs per sweep, including the baseline run
++MAX_MC_RUNS = 500        # Monte Carlo runs
++MAX_ANALYSIS_SECONDS = 20.0  # wall-clock budget of one analysis
+diff --git a/backend/app/engine/sensitivity.py b/backend/app/engine/sensitivity.py
+new file mode 100644
+index 0000000..75f4a76
+--- /dev/null
++++ b/backend/app/engine/sensitivity.py
+@@ -0,0 +1,448 @@
++"""Sensitivity (deterministic sweeps) and uncertainty (seeded Monte Carlo) analysis. Pure Python.
++
++Every number comes from a real run of the simulation engine. Nothing is interpolated or estimated.
++"""
++import copy
++import math
++import random
++import time
++
++from ..config import MAX_ANALYSIS_SECONDS, MAX_MC_RUNS, MAX_SWEEP_RUNS, MAX_TIME
++from .events import EVENT_TYPES
++from .modifications import _has_demand
++from .propagation import SimulationLimitError
++from .rules import EPS, rnd
++from .simulate import SimulationInputError, run_simulation
++from .trace import event_label
++
++MAX_PARAMETERS = 5
++MAX_VALUES = 25
++MIN_MC_RUNS = 10
++MAX_SAMPLES_STORED = MAX_MC_RUNS
++
++KINDS = {
++    "capacity": {"label": "Node capacity", "target": "node", "hint": "Absolute capacity, in the node's own unit."},
++    "demand_pct": {"label": "Node demand (% of nominal)", "target": "node", "hint": "100 = the declared demand."},
++    "strength": {"label": "Dependency strength", "target": "edge", "hint": "A number from 0 to 1."},
++    "event_duration": {"label": "Event duration (hours)", "target": "event", "hint": "How long the disruption lasts."},
++    "event_pct": {"label": "Event percentage", "target": "event",
++                  "hint": "The reduction or shortage percentage, above 0 and at most 100."},
++}
++
++SWEEP_NOTES = [
++    "Each tested value changes ONE input. Every other input stays at its current value.",
++    "Each value is a complete run of the deterministic simulation; nothing is interpolated between tested values.",
++    "Results describe the model's response inside the tested ranges only. The ranking compares ranges you chose, "
++    "so it is not a ranking of real-world importance.",
++    "The impact score of each run is measured against the baseline of that same run. Changing a capacity, demand or "
++    "dependency strength also changes that baseline (a capacity below the baseline demand creates a baseline shortfall, "
++    "and only the additional loss is scored). Event percentages and durations do not change the baseline.",
++]
++MC_NOTES = [
++    "The distributions are assumptions entered by the user. They are not measured or empirically established probabilities.",
++    "Every run draws one value per parameter, independently, and applies them all together.",
++    "'Share of runs' means the fraction of sampled runs. It is not a real-world probability.",
++    "With the same seed, run count, distributions and scenario version, the results are identical.",
++    "The impact score of each run is measured against the baseline of that same run, so sampled capacities, demands "
++    "and strengths also move the baseline. Event percentages and durations do not.",
++]
++
++
++class AnalysisInputError(ValueError):
++    def __init__(self, messages: list[str]):
++        super().__init__("; ".join(messages))
++        self.messages = messages
++
++
++class AnalysisLimitError(RuntimeError):
++    """Raised when an analysis would exceed its run or time budget."""
++
++
++# ---------- parameters ----------
++def _is_number(v) -> bool:
++    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
++
++
++def check_value(kind: str, v) -> str | None:
++    if not _is_number(v):
++        return "values must be finite numbers"
++    if kind == "capacity" and not 0 <= v <= 1e9:
++        return f"capacity {v:g} is outside 0 to 1,000,000,000"
++    if kind == "demand_pct" and not 0 <= v <= 1000:
++        return f"demand {v:g}% is outside 0 to 1000"
++    if kind == "strength" and not 0 <= v <= 1:
++        return f"strength {v:g} is outside 0 to 1"
++    if kind == "event_duration" and not 0 < v <= MAX_TIME:
++        return f"duration {v:g} h must be above 0 and at most {MAX_TIME:g}"
++    if kind == "event_pct" and not 0 < v <= 100:
++        return f"percentage {v:g} must be above 0 and at most 100"
++    return None
++
++
++def describe_parameter(kind: str, target_id: int, nodes: list[dict], edges: list[dict], events: list[dict]) -> dict:
++    """Label, unit and current value of a parameter. Raises AnalysisInputError if the target is not usable."""
++    if kind not in KINDS:
++        raise AnalysisInputError([f"Unknown parameter kind '{kind}'."])
++    names = {n["id"]: n["name"] for n in nodes}
++    if kind in ("capacity", "demand_pct"):
++        node = next((n for n in nodes if n["id"] == target_id), None)
++        if node is None:
++            raise AnalysisInputError([f"{KINDS[kind]['label']}: node {target_id} does not exist."])
++        if kind == "capacity":
++            unit = str((node.get("meta") or {}).get("unit", ""))
++            return {"label": f"Capacity of '{node['name']}'", "unit": unit, "baseline": node["capacity"]}
++        if not _has_demand(node):
++            raise AnalysisInputError([f"'{node['name']}' declares no demand, so its demand cannot be varied."])
++        return {"label": f"Demand of '{node['name']}' (% of nominal)", "unit": "%", "baseline": 100.0}
++    if kind == "strength":
++        edge = next((e for e in edges if e["id"] == target_id), None)
++        if edge is None:
++            raise AnalysisInputError([f"Dependency strength: connection {target_id} does not exist."])
++        return {"label": f"Strength of '{names.get(edge['source_id'], '?')}' -> '{names.get(edge['destination_id'], '?')}' "
++                         f"({edge['relationship_type']})", "unit": "", "baseline": edge["strength"]}
++    event = next((e for e in events if e["id"] == target_id), None)
++    if event is None:
++        raise AnalysisInputError([f"{KINDS[kind]['label']}: event {target_id} does not exist."])
++    label = event_label(event, names)
++    if kind == "event_duration":
++        if event["event_type"] == "recovery":
++            raise AnalysisInputError([f"A recovery event has no duration: {label}."])
++        return {"label": f"Duration of {label}", "unit": "h", "baseline": event["duration"]}
++    spec = EVENT_TYPES[event["event_type"]]
++    if not spec["param"]:
++        raise AnalysisInputError([f"This event has no percentage to vary: {label}."])
++    return {"label": f"{spec['param_label']} of {label}", "unit": "%", "baseline": event["params"][spec["param"]]}
++
++
++def list_parameters(nodes: list[dict], edges: list[dict], events: list[dict]) -> dict:
++    """Everything that can be varied, with current values. Used by the parameter picker."""
++    names = {n["id"]: n["name"] for n in nodes}
++    out_nodes = []
++    for n in sorted(nodes, key=lambda n: n["id"]):
++        out_nodes.append({"id": n["id"], "name": n["name"], "category": n["category"],
++                          "capacity": n["capacity"], "unit": str((n.get("meta") or {}).get("unit", "")),
++                          "has_demand": _has_demand(n)})
++    out_edges = [{"id": e["id"], "label": f"{names.get(e['source_id'], '?')} -> {names.get(e['destination_id'], '?')}",
++                  "relationship_type": e["relationship_type"], "strength": e["strength"]}
++                 for e in sorted(edges, key=lambda e: e["id"])]
++    out_events = []
++    for e in sorted(events, key=lambda e: e["id"]):
++        spec = EVENT_TYPES[e["event_type"]]
++        out_events.append({"id": e["id"], "label": event_label(e, names), "event_type": e["event_type"],
++                           "duration": e["duration"], "can_vary_duration": e["event_type"] != "recovery",
++                           "pct": e["params"].get(spec["param"]) if spec["param"] else None,
++                           "can_vary_pct": bool(spec["param"])})
++    return {"nodes": out_nodes, "edges": out_edges, "events": out_events,
++            "kinds": [{"kind": k, **v} for k, v in KINDS.items()]}
++
++
++def apply_parameter(nodes: list[dict], edges: list[dict], events: list[dict], kind: str, target_id: int, value: float):
++    """Returns modified COPIES (only the changed item is copied). The inputs are never touched."""
++    n, e, ev = list(nodes), list(edges), list(events)
++    if kind == "capacity":
++        i = next(i for i, x in enumerate(n) if x["id"] == target_id)
++        n[i] = {**n[i], "capacity": float(value)}
++    elif kind == "demand_pct":
++        i = next(i for i, x in enumerate(n) if x["id"] == target_id)
++        node, factor = copy.deepcopy(n[i]), value / 100.0
++        declared = (node.get("meta") or {}).get("demands")
++        if isinstance(declared, dict):
++            node["meta"]["demands"] = {k: v * factor if _is_number(v) else v for k, v in declared.items()}
++        else:
++            node["demand"] = node["demand"] * factor
++        n[i] = node
++    elif kind == "strength":
++        i = next(i for i, x in enumerate(e) if x["id"] == target_id)
++        e[i] = {**e[i], "strength": float(value)}
++    elif kind == "event_duration":
++        i = next(i for i, x in enumerate(ev) if x["id"] == target_id)
++        ev[i] = {**ev[i], "duration": float(value)}
++    elif kind == "event_pct":
++        i = next(i for i, x in enumerate(ev) if x["id"] == target_id)
++        ev[i] = {**ev[i], "params": {EVENT_TYPES[ev[i]["event_type"]]["param"]: float(value)}}
++    return n, e, ev
++
++
++def extract(result: dict) -> tuple[dict, dict]:
++    """(headline metrics, node levels) of one engine run."""
++    m = result["metrics"]
++    metrics = {k: m[k] for k in ("impact_score", "affected_nodes", "failed_nodes", "degraded_nodes",
++                                 "impact_hours", "recovered_at", "peak_time")}
++    metrics["unserved"] = {k: v["scenario"] for k, v in result["unserved"].items()}
++    metrics["baseline_unserved"] = {k: v["baseline"] for k, v in result["unserved"].items()}
++    return metrics, {str(r["node_id"]): r["level"] for r in result["node_results"]}
++
++
++def _run(nodes, edges, events, what: str) -> dict:
++    try:
++        return run_simulation(nodes, edges, events)
++    except SimulationInputError as exc:
++        raise AnalysisInputError([f"{what}: {exc}"])
++    except SimulationLimitError as exc:
++        raise AnalysisLimitError(f"{what}: {exc}")
++
++
++def _check_time(start: float, max_seconds: float, clock) -> None:
++    if clock() - start > max_seconds:
++        raise AnalysisLimitError(f"The analysis exceeded its {max_seconds:g} second budget. Use fewer values or runs.")
++
++
++def _baseline_warnings(result: dict) -> list[dict]:
++    """Engine warnings of the unchanged scenario that the reader should know about."""
++    return [w for w in result["warnings"] if w["level"] == "warning"]
++
++
++def _convergence_warning(not_converged: int, total: int) -> list[dict]:
++    if not not_converged:
++        return []
++    return [{"source": "analysis", "level": "warning", "code": "not_converged",
++             "message": f"The solver did not converge in {not_converged} of {total} runs; "
++                        "those runs report the last iterate."}]
++
++
++# ---------- deterministic sweep ----------
++def monotone(scores: list[float]) -> str:
++    if all(abs(b - a) <= EPS for a, b in zip(scores, scores[1:])):
++        return "flat"
++    if all(b >= a - EPS for a, b in zip(scores, scores[1:])):
++        return "increasing"
++    if all(b <= a + EPS for a, b in zip(scores, scores[1:])):
++        return "decreasing"
++    return "non-monotone"
++
++
++def run_sweep(nodes, edges, events, params: list[dict], *, max_seconds: float = MAX_ANALYSIS_SECONDS,
++              clock=time.monotonic) -> dict:
++    """params: [{kind, target_id, values}]. One-at-a-time sweep; every value is a full engine run.
++
++    Duplicate values are removed (the result lists exactly the values that were run).
++    """
++    if not 1 <= len(params) <= MAX_PARAMETERS:
++        raise AnalysisInputError([f"Choose between 1 and {MAX_PARAMETERS} parameters."])
++    plan, errors = [], []
++    seen: set[tuple] = set()
++    for p in params:
++        key = (p["kind"], p["target_id"])
++        if key in seen:
++            errors.append("The same parameter is listed twice.")
++            continue
++        seen.add(key)
++        try:
++            info = describe_parameter(p["kind"], p["target_id"], nodes, edges, events)
++        except AnalysisInputError as exc:
++            errors += exc.messages
++            continue
++        raw = list(p["values"])
++        if not all(_is_number(v) for v in raw):
++            errors.append(f"{info['label']}: values must be finite numbers.")
++            continue
++        values = sorted({float(v) for v in raw})
++        if len(values) < 2:
++            errors.append(f"{info['label']}: give at least 2 different values.")
++        if len(values) > MAX_VALUES:
++            errors.append(f"{info['label']}: at most {MAX_VALUES} values per parameter.")
++        bad = [m for m in (check_value(p["kind"], v) for v in values) if m]
++        if bad:
++            errors.append(f"{info['label']}: {bad[0]}.")
++        plan.append((p, info, values))
++    total = 1 + sum(len(v) for _, _, v in plan)
++    if total > MAX_SWEEP_RUNS and not errors:
++        errors.append(f"This sweep needs {total} runs; the limit is {MAX_SWEEP_RUNS}.")
++    if errors:
++        raise AnalysisInputError(errors)
++
++    start = clock()
++    base_result = _run(nodes, edges, events, "Baseline")
++    base_metrics, base_levels = extract(base_result)
++    not_converged = 0 if base_result["solver"]["converged"] else 1
++    out_params, ranking = [], []
++    for p, info, values in plan:
++        points = []
++        for v in values:
++            _check_time(start, max_seconds, clock)
++            n, e, ev = apply_parameter(nodes, edges, events, p["kind"], p["target_id"], v)
++            res = _run(n, e, ev, f"{info['label']} = {v:g}")
++            not_converged += not res["solver"]["converged"]
++            m, lv = extract(res)
++            points.append({"value": v, "metrics": m, "node_levels": lv})
++        scores = [pt["metrics"]["impact_score"] for pt in points]
++        affected = [pt["metrics"]["affected_nodes"] for pt in points]
++        step = max(range(len(points) - 1), key=lambda i: abs(scores[i + 1] - scores[i]))
++        jump = abs(scores[step + 1] - scores[step])
++        summary = {
++            "score_min": rnd(min(scores)), "score_max": rnd(max(scores)), "score_range": rnd(max(scores) - min(scores)),
++            "affected_range": max(affected) - min(affected), "trend": monotone(scores),
++            "largest_step": {"between": [points[step]["value"], points[step + 1]["value"]],
++                             "score_change": rnd(scores[step + 1] - scores[step])} if jump > EPS else None,
++        }
++        out_params.append({"kind": p["kind"], "target_id": p["target_id"], "label": info["label"], "unit": info["unit"],
++                           "baseline_value": info["baseline"], "points": points, "summary": summary})
++        ranking.append({"label": info["label"], "kind": p["kind"], "target_id": p["target_id"],
++                        **{k: summary[k] for k in ("score_range", "affected_range", "trend")}})
++    ranking.sort(key=lambda r: (-r["score_range"], -r["affected_range"], r["label"]))
++    return {"kind": "sweep", "runs": total, "baseline": {"metrics": base_metrics, "node_levels": base_levels},
++            "parameters": out_params, "ranking": ranking, "notes": list(SWEEP_NOTES),
++            "warnings": _baseline_warnings(base_result) + _convergence_warning(not_converged, total)}
++
++
++# ---------- statistics (pure, hand-checkable) ----------
++def percentile(sorted_vals: list[float], q: float) -> float:
++    """Linear interpolation between closest ranks (the same convention as NumPy's default)."""
++    if len(sorted_vals) == 1:
++        return sorted_vals[0]
++    pos = q / 100 * (len(sorted_vals) - 1)
++    lo = int(math.floor(pos))
++    hi = min(lo + 1, len(sorted_vals) - 1)
++    return sorted_vals[lo] + (pos - lo) * (sorted_vals[hi] - sorted_vals[lo])
++
++
++def stats(values: list[float]) -> dict:
++    n = len(values)
++    s = sorted(values)
++    mean = sum(values) / n
++    std = math.sqrt(sum((v - mean) ** 2 for v in values) / (n - 1)) if n > 1 else 0.0
++    return {"n": n, "mean": rnd(mean), "std": rnd(std), "min": rnd(s[0]), "p5": rnd(percentile(s, 5)),
++            "p25": rnd(percentile(s, 25)), "p50": rnd(percentile(s, 50)), "p75": rnd(percentile(s, 75)),
++            "p95": rnd(percentile(s, 95)), "max": rnd(s[-1])}
++
++
++def pearson(xs: list[float], ys: list[float]) -> float | None:
++    n = len(xs)
++    mx, my = sum(xs) / n, sum(ys) / n
++    sxx = sum((x - mx) ** 2 for x in xs)
++    syy = sum((y - my) ** 2 for y in ys)
++    if sxx < 1e-18 or syy < 1e-18:
++        return None
++    return rnd(sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / math.sqrt(sxx * syy))
++
++
++def histogram(values: list[float], bins: int = 10) -> dict:
++    lo, hi = min(values), max(values)
++    if hi - lo < 1e-12:
++        return {"edges": [rnd(lo), rnd(hi)], "counts": [len(values)]}
++    width = (hi - lo) / bins
++    counts = [0] * bins
++    for v in values:
++        counts[min(int((v - lo) / width), bins - 1)] += 1
++    return {"edges": [rnd(lo + i * width) for i in range(bins + 1)], "counts": counts}
++
++
++# ---------- Monte Carlo ----------
++def check_distribution(kind: str, d: dict) -> str | None:
++    t = d.get("type")
++    if t not in ("uniform", "triangular"):
++        return "the distribution must be 'uniform' or 'triangular'"
++    nums = [d.get("low"), d.get("high")] + ([d.get("mode")] if t == "triangular" else [])
++    if not all(_is_number(x) for x in nums):
++        return "the distribution needs numeric bounds" + (" and a mode" if t == "triangular" else "")
++    if not d["low"] < d["high"]:
++        return "low must be below high"
++    if t == "triangular" and not d["low"] <= d["mode"] <= d["high"]:
++        return "the mode must lie between low and high"
++    for x in nums:
++        if (msg := check_value(kind, x)):
++            return msg
++    return None
++
++
++def sample(d: dict, u: float) -> float:
++    """Inverse-CDF sampling from one uniform draw u in [0, 1). Explicit, so results do not depend on the Python version."""
++    low, high = d["low"], d["high"]
++    if d["type"] == "uniform":
++        return low + (high - low) * u
++    mode = d["mode"]
++    c = (mode - low) / (high - low)
++    if u < c:
++        return low + math.sqrt(u * (high - low) * (mode - low))
++    return high - math.sqrt((1 - u) * (high - low) * (high - mode))
++
++
++def draw(d: dict, u: float) -> float:
++    """One sampled value, rounded to 6 decimals and kept inside [low, high].
++
++    The rounded number is the one that is both run and stored, so a stored sample can be re-run exactly.
++    """
++    return min(max(rnd(sample(d, u)), d["low"]), d["high"])
++
++
++def run_monte_carlo(nodes, edges, events, params: list[dict], *, seed: int, runs: int,
++                    max_seconds: float = MAX_ANALYSIS_SECONDS, clock=time.monotonic) -> dict:
++    """params: [{kind, target_id, distribution}]. All parameters are drawn together in every run."""
++    errors: list[str] = []
++    if not MIN_MC_RUNS <= runs <= MAX_MC_RUNS:
++        errors.append(f"Choose between {MIN_MC_RUNS} and {MAX_MC_RUNS} runs.")
++    if not 1 <= len(params) <= MAX_PARAMETERS:
++        errors.append(f"Choose between 1 and {MAX_PARAMETERS} parameters.")
++    infos, seen = [], set()
++    for p in params:
++        key = (p["kind"], p["target_id"])
++        if key in seen:
++            errors.append("The same parameter is listed twice.")
++            continue
++        seen.add(key)
++        try:
++            info = describe_parameter(p["kind"], p["target_id"], nodes, edges, events)
++        except AnalysisInputError as exc:
++            errors += exc.messages
++            continue
++        if (msg := check_distribution(p["kind"], p["distribution"])):
++            errors.append(f"{info['label']}: {msg}.")
++        infos.append(info)
++    if errors:
++        raise AnalysisInputError(errors)
++
++    start = clock()
++    base_result = _run(nodes, edges, events, "Baseline")
++    base_metrics, base_levels = extract(base_result)
++    not_converged = 0 if base_result["solver"]["converged"] else 1
++    rng = random.Random(seed)
++    samples, outputs, node_hits = [], [], {}
++    names = {n["id"]: n["name"] for n in nodes}
++    for i in range(runs):
++        _check_time(start, max_seconds, clock)
++        values = [draw(p["distribution"], rng.random()) for p in params]  # fixed order: parameter 1, 2, ...
++        n, e, ev = nodes, edges, events
++        for p, v in zip(params, values):
++            n, e, ev = apply_parameter(n, e, ev, p["kind"], p["target_id"], v)
++        result = _run(n, e, ev, f"Run {i + 1}")
++        not_converged += not result["solver"]["converged"]
++        metrics, _ = extract(result)
++        outputs.append(metrics)
++        samples.append({"run": i + 1, "values": values, "impact_score": metrics["impact_score"]})
++        for r in result["node_results"]:
++            h = node_hits.setdefault(r["node_id"], {"worse": 0, "failed": 0, "level": 0.0})
++            h["worse"] += r["trend"] == "worse"
++            h["failed"] += r["trend"] == "worse" and r["state"] in ("failed", "maintenance")
++            h["level"] += r["level"]
++
++    def series(key):
++        return [o[key] for o in outputs]
++
++    scores = series("impact_score")
++    unserved_keys = sorted({k for o in outputs for k in o["unserved"]})
++    restored = [o["recovered_at"] for o in outputs if o["recovered_at"] is not None]
++    node_rows = sorted(
++        ({"node_id": nid, "name": names.get(nid, str(nid)), "share_affected": rnd(h["worse"] / runs),
++          "share_failed": rnd(h["failed"] / runs), "mean_level": rnd(h["level"] / runs)}
++         for nid, h in node_hits.items()),
++        key=lambda r: (-r["share_affected"], -r["share_failed"], r["name"]))
++    sampled = [[s["values"][j] for s in samples] for j in range(len(params))]
++    return {
++        "kind": "monte_carlo", "seed": seed, "runs": runs,
++        "distributions": [{"kind": p["kind"], "target_id": p["target_id"], "label": info["label"], "unit": info["unit"],
++                           "baseline_value": info["baseline"], "distribution": p["distribution"]}
++                          for p, info in zip(params, infos)],
++        "baseline": {"metrics": base_metrics, "node_levels": base_levels},
++        "stats": {
++            "impact_score": stats(scores), "affected_nodes": stats(series("affected_nodes")),
++            "failed_nodes": stats(series("failed_nodes")), "degraded_nodes": stats(series("degraded_nodes")),
++            "impact_hours": stats(series("impact_hours")),
++            "unserved": {k: stats([o["unserved"].get(k, 0.0) for o in outputs]) for k in unserved_keys},
++            "restored": {"share": rnd(len(restored) / runs), "stats": stats(restored) if restored else None},
++        },
++        "histogram": histogram(scores),
++        "correlations": [{"label": info["label"], "pearson": pearson(sampled[j], scores)}
++                         for j, info in enumerate(infos)],
++        "nodes": node_rows[:30], "samples": samples, "notes": list(MC_NOTES),
++        "warnings": _baseline_warnings(base_result) + _convergence_warning(not_converged, runs + 1),
++    }
+diff --git a/backend/app/main.py b/backend/app/main.py
+index 376265f..d0ee893 100644
+--- a/backend/app/main.py
++++ b/backend/app/main.py
+@@ -1,6 +1,6 @@
+ from fastapi import FastAPI
+ from fastapi.middleware.cors import CORSMiddleware
+-from .api import comparisons, dashboard, environments, graph, health, scenarios, simulations
++from .api import analyses, comparisons, dashboard, environments, graph, health, scenarios, simulations
+ 
+ app = FastAPI(title="NEXUS API", version="0.1.0")
+ 
+@@ -17,6 +17,7 @@ app.include_router(graph.router, prefix="/api", tags=["graph"])
+ app.include_router(scenarios.router, prefix="/api", tags=["scenarios"])
+ app.include_router(simulations.router, prefix="/api", tags=["simulations"])
+ app.include_router(comparisons.router, prefix="/api", tags=["comparisons"])
++app.include_router(analyses.router, prefix="/api", tags=["analyses"])
+ 
+ @app.get("/", include_in_schema=False)
+ def root():
+diff --git a/backend/app/models.py b/backend/app/models.py
+index 6b78c92..3ba179e 100644
+--- a/backend/app/models.py
++++ b/backend/app/models.py
+@@ -135,4 +135,22 @@ class Comparison(Base):
+     __tablename__ = "comparisons"
+     id: Mapped[int] = mapped_column(primary_key=True)
+     simulation_ids: Mapped[list] = mapped_column(JSON)  # ordered; the first is the reference
+-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+\ No newline at end of file
++    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
++
++class Analysis(Base):
++    """A sensitivity sweep or Monte Carlo run, tied to one scenario version and a frozen copy of its effective graph."""
++    __tablename__ = "analyses"
++    id: Mapped[int] = mapped_column(primary_key=True)
++    scenario_id: Mapped[int] = mapped_column(ForeignKey("scenarios.id", ondelete="CASCADE"), index=True)
++    scenario_version: Mapped[int] = mapped_column(Integer)
++    kind: Mapped[str] = mapped_column(String(20))  # sweep | monte_carlo
++    status: Mapped[str] = mapped_column(String(20))  # completed | failed
++    config: Mapped[dict] = mapped_column(JSON)
++    snapshot: Mapped[dict] = mapped_column(JSON)
++    result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
++    model_version: Mapped[str] = mapped_column(String(20))
++    error_summary: Mapped[str | None] = mapped_column(String(500), nullable=True)
++    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
++    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
++    __table_args__ = (CheckConstraint("kind IN ('sweep','monte_carlo')", name="ck_analysis_kind"),
++                      CheckConstraint("status IN ('completed','failed')", name="ck_analysis_status"))
+diff --git a/backend/app/schemas.py b/backend/app/schemas.py
+index 4b38cad..530c967 100644
+--- a/backend/app/schemas.py
++++ b/backend/app/schemas.py
+@@ -287,4 +287,37 @@ class ModificationsIn(BaseModel):
+ 
+ # ---------- comparisons ----------
+ class ComparisonIn(BaseModel):
+-    simulation_ids: list[int] = Field(min_length=2, max_length=6)
+\ No newline at end of file
++    simulation_ids: list[int] = Field(min_length=2, max_length=6)
++
++# ---------- sensitivity and uncertainty analysis ----------
++ParamKind = Literal["capacity", "demand_pct", "strength", "event_duration", "event_pct"]
++Number = Annotated[float, Field(allow_inf_nan=False)]
++
++
++class SweepParam(BaseModel):
++    kind: ParamKind
++    target_id: int
++    values: list[Number] = Field(min_length=2, max_length=25)
++
++
++class SweepIn(BaseModel):
++    parameters: list[SweepParam] = Field(min_length=1, max_length=5)
++
++
++class DistributionIn(BaseModel):
++    type: Literal["uniform", "triangular"]
++    low: Number
++    high: Number
++    mode: Number | None = None
++
++
++class MonteCarloParam(BaseModel):
++    kind: ParamKind
++    target_id: int
++    distribution: DistributionIn
++
++
++class MonteCarloIn(BaseModel):
++    seed: int = Field(ge=0, le=2_147_483_647)
++    runs: int = Field(ge=10, le=500)
++    parameters: list[MonteCarloParam] = Field(min_length=1, max_length=5)
+diff --git a/backend/migrations/versions/49854dc67105_sensitivity_analyses.py b/backend/migrations/versions/49854dc67105_sensitivity_analyses.py
+new file mode 100644
+index 0000000..92d34b7
+--- /dev/null
++++ b/backend/migrations/versions/49854dc67105_sensitivity_analyses.py
+@@ -0,0 +1,55 @@
++"""sensitivity analyses
++
++Revision ID: 49854dc67105
++Revises: 47e487e37349
++Create Date: 2026-11-25 13:19:32.753162
++
++"""
++from typing import Sequence, Union
++
++from alembic import op
++import sqlalchemy as sa
++
++
++# revision identifiers, used by Alembic.
++revision: str = '49854dc67105'
++down_revision: Union[str, Sequence[str], None] = '47e487e37349'
++branch_labels: Union[str, Sequence[str], None] = None
++depends_on: Union[str, Sequence[str], None] = None
++
++
++def upgrade() -> None:
++    """Upgrade schema."""
++    # ### commands auto generated by Alembic - please adjust! ###
++    op.create_table('analyses',
++    sa.Column('id', sa.Integer(), nullable=False),
++    sa.Column('scenario_id', sa.Integer(), nullable=False),
++    sa.Column('scenario_version', sa.Integer(), nullable=False),
++    sa.Column('kind', sa.String(length=20), nullable=False),
++    sa.Column('status', sa.String(length=20), nullable=False),
++    sa.Column('config', sa.JSON(), nullable=False),
++    sa.Column('snapshot', sa.JSON(), nullable=False),
++    sa.Column('result', sa.JSON(), nullable=True),
++    sa.Column('model_version', sa.String(length=20), nullable=False),
++    sa.Column('error_summary', sa.String(length=500), nullable=True),
++    sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
++    sa.Column('completed_at', sa.DateTime(timezone=True), nullable=True),
++    sa.CheckConstraint("kind IN ('sweep','monte_carlo')", name='ck_analysis_kind'),
++    sa.CheckConstraint("status IN ('completed','failed')", name='ck_analysis_status'),
++    sa.ForeignKeyConstraint(['scenario_id'], ['scenarios.id'], ondelete='CASCADE'),
++    sa.PrimaryKeyConstraint('id')
++    )
++    with op.batch_alter_table('analyses', schema=None) as batch_op:
++        batch_op.create_index(batch_op.f('ix_analyses_scenario_id'), ['scenario_id'], unique=False)
++
++    # ### end Alembic commands ###
++
++
++def downgrade() -> None:
++    """Downgrade schema."""
++    # ### commands auto generated by Alembic - please adjust! ###
++    with op.batch_alter_table('analyses', schema=None) as batch_op:
++        batch_op.drop_index(batch_op.f('ix_analyses_scenario_id'))
++
++    op.drop_table('analyses')
++    # ### end Alembic commands ###
+diff --git a/backend/tests/test_analyses_api.py b/backend/tests/test_analyses_api.py
+new file mode 100644
+index 0000000..3dc12b0
+--- /dev/null
++++ b/backend/tests/test_analyses_api.py
+@@ -0,0 +1,260 @@
++import pytest
++
++
++def campus(client):
++    env = client.post("/api/demo/campus").json()
++    made = {s["name"]: s for s in client.post(f"/api/environments/{env['id']}/demo-scenarios").json()}
++    detail = client.get(f"/api/environments/{env['id']}").json()
++    return env, made, {n["name"]: n for n in detail["nodes"]}
++
++
++def primary(client):
++    env, made, nodes = campus(client)
++    return env, made["Primary electricity supply failure"], nodes
++
++
++def sweep_body(nodes, values=(0, 400, 1000)):
++    return {"parameters": [{"kind": "capacity", "target_id": nodes["Backup Diesel Generator"]["id"],
++                            "values": list(values)}]}
++
++
++def mc_body(nodes, seed=5, runs=20):
++    return {"seed": seed, "runs": runs, "parameters": [
++        {"kind": "capacity", "target_id": nodes["Backup Diesel Generator"]["id"],
++         "distribution": {"type": "triangular", "low": 200, "mode": 400, "high": 1000}}]}
++
++
++def stored(client, scenario_id=None):
++    url = "/api/analyses" + (f"?scenario_id={scenario_id}" if scenario_id else "")
++    return client.get(url).json()
++
++
++# ---------- only final versions ----------
++def test_drafts_cannot_be_analysed(client):
++    _, sc, nodes = primary(client)
++    draft = client.post(f"/api/scenarios/{sc['id']}/new-version").json()       # v2 is a draft
++    for url, body in ((f"/api/scenarios/{draft['id']}/sensitivity", sweep_body(nodes)),
++                      (f"/api/scenarios/{draft['id']}/monte-carlo", mc_body(nodes))):
++        r = client.post(url, json=body)
++        assert r.status_code == 409 and "Finalize" in r.json()["detail"]
++    assert client.get(f"/api/scenarios/{draft['id']}/parameters").status_code == 409
++    assert stored(client) == []
++
++
++def test_missing_scenario_and_analysis_are_404(client):
++    ok_body = {"parameters": [{"kind": "capacity", "target_id": 1, "values": [1, 2]}]}
++    assert client.post("/api/scenarios/999/sensitivity", json=ok_body).status_code == 404
++    assert client.get("/api/scenarios/999/parameters").status_code == 404
++    assert client.get("/api/analyses/999").status_code == 404
++    assert client.delete("/api/analyses/999").status_code == 404
++
++
++# ---------- parameters ----------
++def test_parameters_lists_what_can_be_varied(client):
++    _, sc, nodes = primary(client)
++    p = client.get(f"/api/scenarios/{sc['id']}/parameters").json()
++    assert len(p["nodes"]) == 21 and len(p["edges"]) == 50 and len(p["events"]) == 1
++    gen = next(n for n in p["nodes"] if n["name"] == "Backup Diesel Generator")
++    assert gen["capacity"] == 400 and gen["unit"] == "kW" and gen["has_demand"] is False
++    # buildings declare demand; the substation only carries the total of its consumers
++    assert next(n for n in p["nodes"] if n["name"] == "Central Library")["has_demand"] is True
++    assert next(n for n in p["nodes"] if n["name"] == "Main Substation")["has_demand"] is False
++    assert sum(n["has_demand"] for n in p["nodes"]) == 11
++    assert p["events"][0]["can_vary_duration"] and not p["events"][0]["can_vary_pct"]
++    assert len(p["kinds"]) == 5
++
++
++# ---------- sweeps ----------
++def test_sweep_runs_stores_and_reads_back(client):
++    _, sc, nodes = primary(client)
++    r = client.post(f"/api/scenarios/{sc['id']}/sensitivity", json=sweep_body(nodes))
++    assert r.status_code == 201, r.text
++    a = r.json()
++    assert a["kind"] == "sweep" and a["status"] == "completed" and a["scenario_version"] == 1
++    res = a["result"]
++    assert res["runs"] == 4 and res["baseline"]["metrics"]["impact_score"] == 0.45522     # same as the real simulation
++    pts = res["parameters"][0]["points"]
++    assert [p["metrics"]["unserved"]["electricity (kW)"] for p in pts] == [790, 470, 0]
++    assert any("nodes" in a and n["name"] == "Main Substation" for n in a["nodes"])
++    assert client.get(f"/api/analyses/{a['id']}").json()["result"] == res
++    rows = stored(client, sc["id"])
++    assert len(rows) == 1 and rows[0]["headline"]["runs"] == 4 and rows[0]["headline"]["top_parameter"]
++    assert client.delete(f"/api/analyses/{a['id']}").status_code == 204
++    assert stored(client) == [] and client.get(f"/api/analyses/{a['id']}").status_code == 404
++
++
++def test_demand_sweep_on_a_consumer_works_and_on_a_pass_through_node_is_refused(client):
++    _, sc, nodes = primary(client)
++    url = f"/api/scenarios/{sc['id']}/sensitivity"
++    ok = client.post(url, json={"parameters": [{"kind": "demand_pct", "target_id": nodes["Central Library"]["id"],
++                                                "values": [50, 100, 150]}]})
++    assert ok.status_code == 201, ok.text
++    pts = ok.json()["result"]["parameters"][0]["points"]
++    unserved = [p["metrics"]["unserved"]["electricity (kW)"] for p in pts]
++    assert unserved == sorted(unserved)                  # more demand never lowers the electricity shortfall
++    bad = client.post(url, json={"parameters": [{"kind": "demand_pct", "target_id": nodes["Main Substation"]["id"],
++                                                 "values": [50, 100]}]})
++    assert bad.status_code == 422 and "declares no demand" in bad.json()["detail"]
++
++
++def test_the_baseline_of_an_analysis_equals_the_simulation_of_the_same_scenario(client):
++    _, sc, nodes = primary(client)
++    a = client.post(f"/api/scenarios/{sc['id']}/sensitivity", json=sweep_body(nodes)).json()
++    sim = client.post(f"/api/scenarios/{sc['id']}/simulate").json()
++    sim_score = sim["result"]["metrics"]["impact_score"] if "result" in sim else sim["metrics"]["impact_score"]
++    assert a["result"]["baseline"]["metrics"]["impact_score"] == sim_score
++
++
++@pytest.mark.parametrize("body", [
++    {"parameters": [{"kind": "capacity", "target_id": 999999, "values": [1, 2]}]},                  # unknown node
++    {"parameters": [{"kind": "event_pct", "target_id": 1, "values": [10, 20]}]},                    # event without a percentage
++    {"parameters": [{"kind": "capacity", "target_id": 1, "values": [1, 1]}]},                       # one distinct value
++    {"parameters": [{"kind": "strength", "target_id": 1, "values": [0, 3]}]},                       # strength above 1
++])
++def test_bad_sweeps_are_refused_and_nothing_is_stored(client, body):
++    _, sc, _ = primary(client)
++    r = client.post(f"/api/scenarios/{sc['id']}/sensitivity", json=body)
++    assert r.status_code == 422 and isinstance(r.json()["detail"], (str, list))
++    assert stored(client) == []
++
++
++def test_schema_limits_are_enforced_by_the_api(client):
++    _, sc, nodes = primary(client)
++    gen = nodes["Backup Diesel Generator"]["id"]
++    url = f"/api/scenarios/{sc['id']}/sensitivity"
++    too_many_values = {"parameters": [{"kind": "capacity", "target_id": gen, "values": list(range(26))}]}
++    too_many_params = {"parameters": [{"kind": "capacity", "target_id": gen, "values": [1, 2]}] * 6}
++    assert client.post(url, json=too_many_values).status_code == 422
++    assert client.post(url, json=too_many_params).status_code == 422
++    assert client.post(url, json={"parameters": [{"kind": "magic", "target_id": gen, "values": [1, 2]}]}).status_code == 422
++    assert client.post(url, json={"parameters": [{"kind": "capacity", "target_id": gen, "values": [1, "x"]}]}).status_code == 422
++    assert client.post(url, json={"parameters": []}).status_code == 422
++    assert stored(client) == []
++
++
++def test_duplicate_parameters_and_too_many_runs_are_refused(client):
++    _, sc, nodes = primary(client)
++    gen = nodes["Backup Diesel Generator"]["id"]
++    sub = nodes["Main Substation"]["id"]
++    url = f"/api/scenarios/{sc['id']}/sensitivity"
++    r = client.post(url, json={"parameters": [{"kind": "capacity", "target_id": gen, "values": [1, 2]},
++                                              {"kind": "capacity", "target_id": gen, "values": [3, 4]}]})
++    assert r.status_code == 422 and "listed twice" in r.json()["detail"]
++    many = [{"kind": "capacity", "target_id": nid, "values": list(range(100, 125))}
++            for nid in (gen, sub, nodes["Primary Grid Supply"]["id"], nodes["Water Pump House"]["id"],
++                        nodes["Overhead Water Tank"]["id"])]
++    r = client.post(url, json={"parameters": many})
++    assert r.status_code == 422 and "limit is 100" in r.json()["detail"]
++    assert stored(client) == []
++
++
++def test_a_time_budget_overrun_leaves_a_failed_row(client, monkeypatch):
++    _, sc, nodes = primary(client)
++    monkeypatch.setattr("app.api.analyses.MAX_ANALYSIS_SECONDS", -1.0)       # every check is already over budget
++    r = client.post(f"/api/scenarios/{sc['id']}/sensitivity", json=sweep_body(nodes))
++    assert r.status_code == 422 and "budget" in r.json()["detail"]
++    rows = stored(client, sc["id"])
++    assert len(rows) == 1 and rows[0]["status"] == "failed" and rows[0]["headline"] is None
++    assert "budget" in rows[0]["error_summary"]
++    failed = client.get(f"/api/analyses/{rows[0]['id']}").json()
++    assert failed["result"] is None and failed["status"] == "failed"
++
++
++def test_an_unexpected_crash_is_reported_safely(client, monkeypatch):
++    _, sc, nodes = primary(client)
++
++    def boom(*a, **k):
++        raise RuntimeError("secret internal detail")
++    monkeypatch.setattr("app.api.analyses.run_sweep", boom)
++    r = client.post(f"/api/scenarios/{sc['id']}/sensitivity", json=sweep_body(nodes))
++    assert r.status_code == 500 and "secret" not in r.text
++    rows = stored(client)
++    assert len(rows) == 1 and rows[0]["status"] == "failed" and "secret" not in (rows[0]["error_summary"] or "")
++
++
++def test_the_analysis_keeps_its_own_frozen_copy_of_the_graph(client):
++    env, sc, nodes = primary(client)
++    a = client.post(f"/api/scenarios/{sc['id']}/sensitivity", json=sweep_body(nodes)).json()
++    gen = nodes["Backup Diesel Generator"]
++    assert client.patch(f"/api/nodes/{gen['id']}", json={"capacity": 5}).status_code == 200      # edit the environment afterwards
++    again = client.get(f"/api/analyses/{a['id']}").json()
++    assert again["result"] == a["result"]
++    assert again["result"]["baseline"]["metrics"]["impact_score"] == 0.45522
++    p = client.get(f"/api/scenarios/{sc['id']}/parameters").json()
++    assert next(n for n in p["nodes"] if n["id"] == gen["id"])["capacity"] == 5                 # new analyses see the new graph
++
++
++def test_deleting_a_scenario_removes_its_analyses(client):
++    _, sc, nodes = primary(client)
++    client.post(f"/api/scenarios/{sc['id']}/sensitivity", json=sweep_body(nodes))
++    assert client.delete(f"/api/scenarios/{sc['id']}?force=true").status_code in (200, 204)
++    assert stored(client) == []
++
++
++# ---------- interventions ----------
++def test_a_sweep_can_vary_a_node_added_by_an_intervention(client):
++    _, made, nodes = campus(client)
++    base = made["Primary electricity supply failure"]
++    v2 = client.post(f"/api/scenarios/{base['id']}/new-version").json()
++    mods = [{"type": "add_node", "key": "solar", "name": "Solar Array", "category": "electricity",
++             "capacity": 500, "importance": 0.6, "unit": "kW"},
++            {"type": "add_edge", "source": "solar", "destination": nodes["Main Substation"]["id"],
++             "relationship_type": "backup", "strength": 0.8}]
++    assert client.put(f"/api/scenarios/{v2['id']}/modifications", json={"modifications": mods}).status_code == 200
++    assert client.post(f"/api/scenarios/{v2['id']}/finalize").status_code == 200
++    params = client.get(f"/api/scenarios/{v2['id']}/parameters").json()
++    solar = next(n for n in params["nodes"] if n["name"] == "Solar Array")
++    a = client.post(f"/api/scenarios/{v2['id']}/sensitivity", json={"parameters": [
++        {"kind": "capacity", "target_id": solar["id"], "values": [0, 500]}]})
++    assert a.status_code == 201, a.text
++    res = a.json()["result"]
++    pts = res["parameters"][0]["points"]
++    # 790 kW needed - 0.8 * 400 (generator) - 0.8 * solar
++    assert [p["metrics"]["unserved"]["electricity (kW)"] for p in pts] == [470, 70]
++    assert res["baseline"]["metrics"]["unserved"]["electricity (kW)"] == 70
++    assert a.json()["scenario_version"] == 2 and a.json()["nodes"][-1]["name"] == "Solar Array"
++    # the original version is untouched
++    assert all(n["name"] != "Solar Array" for n in client.get(f"/api/scenarios/{base['id']}/parameters").json()["nodes"])
++
++
++# ---------- Monte Carlo ----------
++def test_monte_carlo_is_reproducible_and_stored(client):
++    _, sc, nodes = primary(client)
++    url = f"/api/scenarios/{sc['id']}/monte-carlo"
++    a = client.post(url, json=mc_body(nodes, seed=11, runs=30))
++    b = client.post(url, json=mc_body(nodes, seed=11, runs=30))
++    c = client.post(url, json=mc_body(nodes, seed=12, runs=30))
++    assert a.status_code == 201, a.text
++    ra, rb, rc = (x.json()["result"] for x in (a, b, c))
++    assert ra == rb and ra["samples"] != rc["samples"] and a.json()["id"] != b.json()["id"]
++    assert ra["kind"] == "monte_carlo" and ra["seed"] == 11 and ra["runs"] == 30
++    assert ra["distributions"][0]["distribution"] == {"type": "triangular", "low": 200, "mode": 400, "high": 1000}
++    assert any("not measured" in n for n in ra["notes"])
++    head = stored(client, sc["id"])[-1]
++    assert head["kind"] == "monte_carlo" and "score_mean" in head["headline"]
++    assert a.json()["config"]["seed"] == 11
++
++
++@pytest.mark.parametrize("patch", [
++    {"runs": 9}, {"runs": 501}, {"seed": -1}, {"seed": 2 ** 31},
++    {"parameters": []},
++])
++def test_bad_monte_carlo_requests_are_refused(client, patch):
++    _, sc, nodes = primary(client)
++    r = client.post(f"/api/scenarios/{sc['id']}/monte-carlo", json={**mc_body(nodes), **patch})
++    assert r.status_code == 422 and stored(client) == []
++
++
++def test_bad_distributions_are_refused(client):
++    _, sc, nodes = primary(client)
++    gen = nodes["Backup Diesel Generator"]["id"]
++    url = f"/api/scenarios/{sc['id']}/monte-carlo"
++    for dist in ({"type": "uniform", "low": 5, "high": 2},
++                 {"type": "triangular", "low": 0, "high": 10},                       # no mode
++                 {"type": "triangular", "low": 0, "mode": 20, "high": 10},
++                 {"type": "uniform", "low": -5, "high": 10},                         # negative capacity
++                 {"type": "normal", "low": 0, "high": 1}):
++        r = client.post(url, json={"seed": 1, "runs": 10, "parameters": [
++            {"kind": "capacity", "target_id": gen, "distribution": dist}]})
++        assert r.status_code == 422, dist
++    assert stored(client) == []
+diff --git a/backend/tests/test_sensitivity.py b/backend/tests/test_sensitivity.py
+new file mode 100644
+index 0000000..d890eea
+--- /dev/null
++++ b/backend/tests/test_sensitivity.py
+@@ -0,0 +1,406 @@
++"""Sensitivity and Monte Carlo tests. Small graphs with expected values worked out by hand (see comments)."""
++import copy
++import math
++
++import pytest
++
++from app.engine.sensitivity import (AnalysisInputError, AnalysisLimitError, apply_parameter, check_distribution,
++                                    draw, histogram, list_parameters, monotone, pearson, percentile, run_monte_carlo,
++                                    run_sweep, sample, stats)
++from app.engine.simulate import run_simulation
++from app.seed.plain import campus_graph, sample_events
++from app.seed.scenarios import SAMPLE_SCENARIOS
++
++# Graph: S (electricity, 100 kW) -> C (building, needs 50 kW). Event 1: S loses 60% of its capacity.
++#   S delivers 100 * 0.4 = 40 kW of the 50 kW requested, so level(S) = 0.8 and C (required, strength 1) = 0.8.
++#   Both nodes have importance 0.5, so score = (0.5*0.2 + 0.5*0.2) / (0.5 + 0.5) = 0.2.
++S, C = 1, 2
++
++
++def tiny(strength=1.0, rel="required"):
++    nodes = [
++        {"id": S, "name": "Supply", "category": "electricity", "state": "operational", "capacity": 100.0,
++         "demand": 0.0, "importance": 0.5, "meta": {"unit": "kW"}},
++        {"id": C, "name": "Consumer", "category": "building", "state": "operational", "capacity": 0.0,
++         "demand": 0.0, "importance": 0.5, "meta": {"demands": {"electricity": 50}}},
++    ]
++    edges = [{"id": 1, "source_id": S, "destination_id": C, "relationship_type": rel,
++              "strength": strength, "capacity": None}]
++    events = [{"id": 1, "event_type": "capacity_reduction", "target_node_id": S, "params": {"reduction_pct": 60},
++               "start_time": 0.0, "duration": None}]
++    return nodes, edges, events
++
++
++def sweep(kind, target, values, **kw):
++    nodes, edges, events = tiny(**kw)
++    return run_sweep(nodes, edges, events, [{"kind": kind, "target_id": target, "values": values}])["parameters"][0]
++
++
++def scores(param):
++    return [p["metrics"]["impact_score"] for p in param["points"]]
++
++
++# ---------- pure statistics ----------
++def test_stats_of_one_to_five():
++    s = stats([1, 2, 3, 4, 5])
++    assert (s["n"], s["mean"], s["min"], s["max"]) == (5, 3, 1, 5)
++    assert s["std"] == pytest.approx(math.sqrt(2.5), abs=1e-6)          # sample standard deviation
++    assert (s["p5"], s["p25"], s["p50"], s["p75"], s["p95"]) == (1.2, 2, 3, 4, 4.8)
++
++
++def test_stats_of_a_single_value_has_zero_spread():
++    s = stats([0.25])
++    assert (s["n"], s["mean"], s["std"], s["p5"], s["p95"]) == (1, 0.25, 0, 0.25, 0.25)
++    assert percentile([7.0], 50) == 7.0
++
++
++def test_pearson():
++    assert pearson([1, 2, 3], [2, 4, 6]) == 1
++    assert pearson([1, 2, 3], [3, 2, 1]) == -1
++    assert pearson([1, 1, 1], [1, 2, 3]) is None        # no variation in x
++    assert pearson([1, 2, 3], [5, 5, 5]) is None        # no variation in y
++
++
++def test_histogram_counts_and_edges():
++    h = histogram([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], bins=10)
++    assert h["counts"] == [1, 1, 1, 1, 1, 1, 1, 1, 1, 2]    # the maximum goes into the last bin
++    assert h["edges"][0] == 0 and h["edges"][-1] == 10 and len(h["edges"]) == 11
++    assert histogram([0.3, 0.3, 0.3]) == {"edges": [0.3, 0.3], "counts": [3]}
++
++
++def test_monotone_labels():
++    assert monotone([1, 1, 1]) == "flat"
++    assert monotone([0, 1, 1, 2]) == "increasing"
++    assert monotone([2, 1, 1, 0]) == "decreasing"
++    assert monotone([0, 2, 1]) == "non-monotone"
++
++
++# ---------- sampling ----------
++def test_uniform_and_triangular_sampling_at_known_points():
++    u = {"type": "uniform", "low": 10, "high": 20}
++    assert sample(u, 0) == 10 and sample(u, 0.5) == 15 and sample(u, 0.999999) == pytest.approx(20, abs=1e-4)
++    t = {"type": "triangular", "low": 0, "mode": 25, "high": 100}
++    assert sample(t, 0) == 0
++    assert sample(t, 0.25) == pytest.approx(25)          # u = (mode - low) / (high - low) gives the mode
++    assert sample(t, 0.999999) == pytest.approx(100, abs=0.2)
++    # median of a triangle with c = 0.25: 100 - sqrt(0.5 * 100 * 75)
++    assert sample(t, 0.5) == pytest.approx(100 - math.sqrt(0.5 * 100 * 75))
++
++
++def test_draw_never_leaves_the_bounds():
++    d = {"type": "triangular", "low": 0.1, "mode": 0.1, "high": 0.9}
++    for i in range(1001):
++        v = draw(d, i / 1001)
++        assert 0.1 <= v <= 0.9
++
++
++def test_distribution_checks():
++    ok = {"type": "uniform", "low": 0, "high": 1}
++    assert check_distribution("strength", ok) is None
++    assert "low must be below high" in check_distribution("strength", {"type": "uniform", "low": 1, "high": 1})
++    assert "mode" in check_distribution("strength", {"type": "triangular", "low": 0, "mode": 2, "high": 1})
++    assert "outside" in check_distribution("strength", {"type": "uniform", "low": 0, "high": 1.5})
++    assert "'uniform' or 'triangular'" in check_distribution("strength", {"type": "normal", "low": 0, "high": 1})
++    assert "numeric" in check_distribution("strength", {"type": "uniform", "low": "a", "high": 1})
++
++
++# ---------- deterministic sweeps, checked by hand ----------
++def test_capacity_sweep_matches_hand_calculation():
++    # delivered = 0.4 * capacity; level = min(1, delivered / 50). The score is measured against the baseline OF THE SAME RUN:
++    #   capacity 25 : baseline level 25/50 = 0.5, scenario level 10/50 = 0.2 -> score = (0.5 - 0.2) / 0.5 = 0.6
++    #   capacity 50 : baseline 1, scenario 20/50 = 0.4 -> 0.6;  capacity 100: 0.2;  capacity >= 125: absorbed -> 0
++    p = sweep("capacity", S, [25, 50, 100, 125, 200])
++    assert scores(p) == [0.6, 0.6, 0.2, 0.0, 0.0]
++    assert [pt["metrics"]["baseline_unserved"]["electricity (kW)"] for pt in p["points"]] == [25, 0, 0, 0, 0]
++    assert [pt["metrics"]["unserved"]["electricity (kW)"] for pt in p["points"]] == [40, 30, 10, 0, 0]
++    assert p["baseline_value"] == 100 and p["unit"] == "kW"
++    assert p["summary"]["trend"] == "decreasing" and p["summary"]["score_range"] == 0.6
++
++
++def test_largest_step_is_the_biggest_jump_between_neighbours():
++    p = sweep("capacity", S, [25, 50, 100, 125, 200])
++    # changes: 0, -0.4, -0.2, 0 -> the biggest is between 50 and 100
++    assert p["summary"]["largest_step"] == {"between": [50.0, 100.0], "score_change": -0.4}
++
++
++def test_event_percentage_sweep():
++    # delivered = 100 * (1 - p/100); level = min(1, delivered / 50); an absorbed event changes nothing
++    p = sweep("event_pct", 1, [10, 50, 60, 80, 100])
++    assert scores(p) == [0.0, 0.0, 0.2, 0.6, 1.0]
++    assert [pt["metrics"]["affected_nodes"] for pt in p["points"]] == [0, 0, 2, 2, 2]
++    assert p["baseline_value"] == 60 and p["summary"]["trend"] == "increasing"
++
++
++def test_demand_sweep_scales_declared_demand():
++    # demand on the supply = 50 * pct/100; delivered stays 40
++    p = sweep("demand_pct", C, [50, 100, 200])
++    assert scores(p) == [0.0, 0.2, 0.6]
++
++
++def test_strength_sweep_on_a_partial_edge():
++    # level(S) = 0.8; level(C) = 1 - s * 0.2; score = (0.5*0.2 + 0.5*0.2*s) / 1 = 0.1 + 0.1 s
++    p = sweep("strength", 1, [0, 0.5, 1], rel="partial")
++    assert scores(p) == [0.1, 0.15, 0.2]
++    assert p["baseline_value"] == 1.0
++
++
++def test_plain_demand_field_is_scaled_when_there_are_no_declared_demands():
++    nodes, edges, events = tiny()
++    nodes[1]["meta"] = {}
++    nodes[1]["demand"] = 50.0
++    r = run_sweep(nodes, edges, events, [{"kind": "demand_pct", "target_id": C, "values": [50, 100]}])
++    assert scores(r["parameters"][0]) == [0.0, 0.2]
++
++
++def test_every_sweep_point_equals_a_manual_single_run():
++    nodes, edges, events = tiny()
++    out = run_sweep(nodes, edges, events, [{"kind": "capacity", "target_id": S, "values": [30, 70]}])
++    for pt in out["parameters"][0]["points"]:
++        manual = copy.deepcopy(nodes)
++        manual[0]["capacity"] = pt["value"]
++        assert run_simulation(manual, edges, events)["metrics"]["impact_score"] == pt["metrics"]["impact_score"]
++    base = run_simulation(nodes, edges, events)
++    assert out["baseline"]["metrics"]["impact_score"] == base["metrics"]["impact_score"] == 0.2
++
++
++def test_ranking_orders_parameters_by_score_range():
++    nodes, edges, events = tiny()
++    out = run_sweep(nodes, edges, events, [
++        {"kind": "strength", "target_id": 1, "values": [0.5, 1.0]},        # required edge: level(C) = 1 - 0.2 s, range 0.1*0.2
++        {"kind": "event_pct", "target_id": 1, "values": [10, 100]},        # 0 .. 1
++    ])
++    assert [r["kind"] for r in out["ranking"]] == ["event_pct", "strength"]
++    assert out["ranking"][0]["score_range"] == 1.0
++
++
++def test_values_are_sorted_and_duplicates_removed():
++    nodes, edges, events = tiny()
++    out = run_sweep(nodes, edges, events, [{"kind": "capacity", "target_id": S, "values": [100, 25, 100, 50]}])
++    assert [pt["value"] for pt in out["parameters"][0]["points"]] == [25, 50, 100]
++    assert out["runs"] == 4
++
++
++def test_duration_sweep_changes_impact_hours_but_not_the_peak_score():
++    nodes, edges, _ = tiny()
++    events = [{"id": 7, "event_type": "failure", "target_node_id": S, "params": {}, "start_time": 2.0, "duration": 4.0}]
++    p = run_sweep(nodes, edges, events, [{"kind": "event_duration", "target_id": 7, "values": [2, 4, 8]}])["parameters"][0]
++    peaks = scores(p)
++    assert len(set(peaks)) == 1 and peaks[0] == 1.0     # everything depends on the supply, so the peak is the whole graph
++    hours = [pt["metrics"]["impact_hours"] for pt in p["points"]]
++    assert hours == [2.0, 4.0, 8.0]                     # score 1.0 for d hours
++    assert [pt["metrics"]["recovered_at"] for pt in p["points"]] == [4, 6, 10]
++    assert p["baseline_value"] == 4.0 and p["summary"]["trend"] == "flat"
++
++
++def test_duration_of_an_event_that_lasts_the_whole_run_has_no_baseline_value():
++    nodes, edges, events = tiny()
++    out = run_sweep(nodes, edges, events, [{"kind": "event_duration", "target_id": 1, "values": [2, 4]}])
++    assert out["parameters"][0]["baseline_value"] is None
++
++
++# ---------- input validation ----------
++def err(params, **kw):
++    nodes, edges, events = tiny()
++    with pytest.raises(AnalysisInputError) as exc:
++        run_sweep(nodes, edges, events, params, **kw)
++    return " | ".join(exc.value.messages)
++
++
++def test_sweep_rejects_bad_parameters():
++    assert "Unknown parameter kind" in err([{"kind": "magic", "target_id": 1, "values": [1, 2]}])
++    assert "node 99 does not exist" in err([{"kind": "capacity", "target_id": 99, "values": [1, 2]}])
++    assert "connection 99 does not exist" in err([{"kind": "strength", "target_id": 99, "values": [0, 1]}])
++    assert "event 99 does not exist" in err([{"kind": "event_pct", "target_id": 99, "values": [10, 20]}])
++    assert "declares no demand" in err([{"kind": "demand_pct", "target_id": S, "values": [50, 100]}])
++    assert "at least 2 different values" in err([{"kind": "capacity", "target_id": S, "values": [5, 5]}])
++    assert "finite numbers" in err([{"kind": "capacity", "target_id": S, "values": [5, "x"]}])
++    assert "finite numbers" in err([{"kind": "capacity", "target_id": S, "values": [5, float("nan")]}])
++    assert "outside 0 to 1" in err([{"kind": "strength", "target_id": 1, "values": [0, 1.5]}])
++    assert "must be above 0" in err([{"kind": "event_pct", "target_id": 1, "values": [0, 50]}])
++    assert "must be above 0" in err([{"kind": "event_duration", "target_id": 1, "values": [0, 5]}])
++    assert "listed twice" in err([{"kind": "capacity", "target_id": S, "values": [1, 2]},
++                                  {"kind": "capacity", "target_id": S, "values": [3, 4]}])
++    assert "between 1 and 5 parameters" in err([])
++
++
++def test_recovery_events_have_no_duration_or_percentage():
++    nodes, edges, events = tiny()
++    events.append({"id": 2, "event_type": "recovery", "target_node_id": S, "params": {}, "start_time": 5.0, "duration": None})
++    for kind in ("event_duration", "event_pct"):
++        with pytest.raises(AnalysisInputError):
++            run_sweep(nodes, edges, events, [{"kind": kind, "target_id": 2, "values": [10, 20]}])
++
++
++def test_too_many_values_and_too_many_runs_are_refused():
++    values = [i * 10 for i in range(26)]
++    assert "at most 25 values" in err([{"kind": "capacity", "target_id": S, "values": values}])
++    five = [{"kind": "capacity", "target_id": S, "values": list(range(10, 35))},
++            {"kind": "capacity", "target_id": C, "values": list(range(10, 35))},
++            {"kind": "demand_pct", "target_id": C, "values": list(range(10, 35))},
++            {"kind": "strength", "target_id": 1, "values": [i / 30 for i in range(25)]},
++            {"kind": "event_pct", "target_id": 1, "values": list(range(10, 35))}]
++    assert "126 runs; the limit is 100" in err(five)
++
++
++def test_a_sweep_can_be_stopped_by_its_time_budget():
++    ticks = iter(range(1000))
++    nodes, edges, events = tiny()
++    with pytest.raises(AnalysisLimitError):
++        run_sweep(nodes, edges, events, [{"kind": "capacity", "target_id": S, "values": list(range(10, 20))}],
++                  max_seconds=3.5, clock=lambda: next(ticks))
++
++
++def test_inputs_are_never_modified():
++    nodes, edges, events = tiny()
++    before = copy.deepcopy((nodes, edges, events))
++    run_sweep(nodes, edges, events, [{"kind": "capacity", "target_id": S, "values": [1, 2]},
++                                     {"kind": "demand_pct", "target_id": C, "values": [50, 150]},
++                                     {"kind": "strength", "target_id": 1, "values": [0.2, 0.4]},
++                                     {"kind": "event_pct", "target_id": 1, "values": [20, 40]}])
++    run_monte_carlo(nodes, edges, events, [{"kind": "capacity", "target_id": S,
++                                            "distribution": {"type": "uniform", "low": 10, "high": 90}},
++                                           {"kind": "demand_pct", "target_id": C,
++                                            "distribution": {"type": "uniform", "low": 50, "high": 150}}],
++                    seed=1, runs=10)
++    assert (nodes, edges, events) == before
++
++
++def test_apply_parameter_returns_copies():
++    nodes, edges, events = tiny()
++    n, e, ev = apply_parameter(nodes, edges, events, "capacity", S, 5)
++    assert n[0]["capacity"] == 5 and nodes[0]["capacity"] == 100
++    n, e, ev = apply_parameter(nodes, edges, events, "demand_pct", C, 200)
++    assert n[1]["meta"]["demands"] == {"electricity": 100} and nodes[1]["meta"]["demands"] == {"electricity": 50}
++
++
++def test_list_parameters_describes_what_can_be_varied():
++    nodes, edges, events = tiny()
++    p = list_parameters(nodes, edges, events)
++    assert [n["has_demand"] for n in p["nodes"]] == [False, True]
++    assert p["nodes"][0]["unit"] == "kW"
++    assert p["edges"][0]["label"] == "Supply -> Consumer"
++    assert p["events"][0]["can_vary_pct"] and p["events"][0]["pct"] == 60
++    assert {k["kind"] for k in p["kinds"]} == {"capacity", "demand_pct", "strength", "event_duration", "event_pct"}
++
++
++# ---------- Monte Carlo ----------
++def mc(seed=7, runs=40, **kw):
++    nodes, edges, events = tiny()
++    params = [{"kind": "capacity", "target_id": S, "distribution": {"type": "uniform", "low": 30, "high": 130}},
++              {"kind": "event_pct", "target_id": 1, "distribution": {"type": "triangular", "low": 20, "mode": 60, "high": 90}}]
++    return run_monte_carlo(nodes, edges, events, params, seed=seed, runs=runs, **kw)
++
++
++def test_same_seed_gives_identical_results_and_different_seed_different_samples():
++    a, b, c = mc(seed=7), mc(seed=7), mc(seed=8)
++    assert a == b
++    assert [s["values"] for s in a["samples"]] != [s["values"] for s in c["samples"]]
++
++
++def test_samples_stay_inside_their_bounds_and_runs_are_counted():
++    out = mc(runs=60)
++    assert out["runs"] == 60 and len(out["samples"]) == 60 and out["stats"]["impact_score"]["n"] == 60
++    for s in out["samples"]:
++        assert 30 <= s["values"][0] <= 130 and 20 <= s["values"][1] <= 90
++    assert sum(out["histogram"]["counts"]) == 60
++
++
++def test_every_stored_sample_can_be_recomputed_exactly():
++    nodes, edges, events = tiny()
++    out = mc(runs=25)
++    for s in out["samples"]:
++        n, e, ev = nodes, edges, events
++        for d, v in zip(out["distributions"], s["values"]):
++            n, e, ev = apply_parameter(n, e, ev, d["kind"], d["target_id"], v)
++        assert run_simulation(n, e, ev)["metrics"]["impact_score"] == s["impact_score"]
++
++
++def test_statistics_come_from_the_stored_scores():
++    out = mc(runs=30)
++    scores_ = [s["impact_score"] for s in out["samples"]]
++    assert out["stats"]["impact_score"] == stats(scores_)
++    assert out["stats"]["impact_score"]["min"] == min(scores_) and out["stats"]["impact_score"]["max"] == max(scores_)
++
++
++def test_correlations_have_the_expected_sign():
++    out = mc(runs=80)
++    cap, pct = out["correlations"]
++    assert cap["pearson"] < 0 < pct["pearson"]       # more capacity lowers the score; a bigger reduction raises it
++
++
++def test_node_shares_are_fractions_of_runs():
++    out = mc(runs=20)
++    for row in out["nodes"]:
++        assert 0 <= row["share_failed"] <= row["share_affected"] <= 1
++        assert row["share_affected"] * 20 == pytest.approx(round(row["share_affected"] * 20))
++    assert "probabilit" not in " ".join(out["notes"]).replace("not a real-world probability", "").replace("empirically established probabilities", "")
++
++
++def test_a_constant_parameter_has_no_correlation():
++    nodes, edges, events = tiny()
++    out = run_monte_carlo(nodes, edges, events,
++                          [{"kind": "capacity", "target_id": S, "distribution": {"type": "uniform", "low": 300, "high": 400}}],
++                          seed=3, runs=10)
++    assert out["stats"]["impact_score"]["max"] == 0 and out["correlations"][0]["pearson"] is None   # always absorbed
++
++
++def test_monte_carlo_validation():
++    nodes, edges, events = tiny()
++    good = {"kind": "capacity", "target_id": S, "distribution": {"type": "uniform", "low": 1, "high": 2}}
++    with pytest.raises(AnalysisInputError, match="between 10 and 500 runs"):
++        run_monte_carlo(nodes, edges, events, [good], seed=1, runs=9)
++    with pytest.raises(AnalysisInputError, match="between 10 and 500 runs"):
++        run_monte_carlo(nodes, edges, events, [good], seed=1, runs=501)
++    with pytest.raises(AnalysisInputError, match="listed twice"):
++        run_monte_carlo(nodes, edges, events, [good, good], seed=1, runs=10)
++    bad = {**good, "distribution": {"type": "uniform", "low": 5, "high": 2}}
++    with pytest.raises(AnalysisInputError, match="low must be below high"):
++        run_monte_carlo(nodes, edges, events, [bad], seed=1, runs=10)
++    with pytest.raises(AnalysisInputError, match="between 1 and 5 parameters"):
++        run_monte_carlo(nodes, edges, events, [], seed=1, runs=10)
++
++
++def test_monte_carlo_time_budget():
++    ticks = iter(range(10_000))
++    with pytest.raises(AnalysisLimitError):
++        mc(runs=50, max_seconds=5.5, clock=lambda: next(ticks))
++
++
++# ---------- the NEXUS Campus, with the real sample scenario ----------
++def campus_case():
++    ids, nodes, edges = campus_graph()
++    return ids, nodes, edges, sample_events(SAMPLE_SCENARIOS[0], ids)       # primary grid failure
++
++
++def test_campus_generator_capacity_sweep():
++    # Substation level = min(1, 0.8 * generator / 790); unserved electricity = 790 - 0.8 * generator (floored at 0)
++    ids, nodes, edges, events = campus_case()
++    gen = ids["Backup Diesel Generator"]
++    p = run_sweep(nodes, edges, events, [{"kind": "capacity", "target_id": gen,
++                                          "values": [0, 200, 400, 600, 800, 1000, 1200]}])["parameters"][0]
++    assert [pt["metrics"]["unserved"]["electricity (kW)"] for pt in p["points"]] == [790, 630, 470, 310, 150, 0, 0]
++    s = scores(p)
++    assert s[2] == 0.45522                          # the unchanged scenario (generator 400 kW)
++    assert s == sorted(s, reverse=True) and s[-1] == s[-2] == 0.064935      # flat from 987.5 kW upwards
++    assert p["summary"]["trend"] == "decreasing"
++    assert p["summary"]["largest_step"]["between"] == [600.0, 800.0]        # measured: -0.130884, vs -0.130244 for 800-1000
++
++
++def test_campus_duration_sweep():
++    ids, nodes, edges, _ = campus_case()
++    events = [{"id": 1, "event_type": "failure", "target_node_id": ids["Primary Grid Supply"], "params": {},
++               "start_time": 2.0, "duration": None}]
++    p = run_sweep(nodes, edges, events, [{"kind": "event_duration", "target_id": 1, "values": [2, 4, 8]}])["parameters"][0]
++    assert scores(p) == [0.45522] * 3
++    assert [pt["metrics"]["impact_hours"] for pt in p["points"]] == [0.91044, 1.820879, 3.641759]   # 0.45522 x hours
++    assert [pt["metrics"]["recovered_at"] for pt in p["points"]] == [4, 6, 10]
++
++
++def test_campus_monte_carlo_is_fast_enough_and_reproducible():
++    ids, nodes, edges, events = campus_case()
++    params = [{"kind": "capacity", "target_id": ids["Backup Diesel Generator"],
++               "distribution": {"type": "triangular", "low": 200, "mode": 400, "high": 1000}}]
++    a = run_monte_carlo(nodes, edges, events, params, seed=42, runs=100)
++    b = run_monte_carlo(nodes, edges, events, params, seed=42, runs=100)
++    assert a == b and 0.0649 <= a["stats"]["impact_score"]["min"] <= a["stats"]["impact_score"]["max"] <= 0.5642
++    assert a["correlations"][0]["pearson"] < -0.9
+diff --git a/docs/sensitivity-analysis.md b/docs/sensitivity-analysis.md
+new file mode 100644
+index 0000000..6d65a43
+--- /dev/null
++++ b/docs/sensitivity-analysis.md
+@@ -0,0 +1,61 @@
++# Sensitivity and uncertainty analysis (Phase 7)
++
++NEXUS answers "how much does the modelled impact depend on an input I am unsure about?" with two tools. Both run the
++unchanged deterministic engine (`engine/simulate.py`) many times; nothing is interpolated, estimated or generated by AI.
++
++## What an analysis is based on
++* A **final** scenario version (drafts are refused, so the analysis stays tied to an exact version).
++* The **effective graph**: the environment plus that version's interventions, and the version's events.
++* A **frozen copy** of that graph and events is stored with the analysis (`analyses.snapshot`). Later edits to the
++  environment or scenario never change a stored analysis.
++
++## Parameters that can be varied
++| Kind | Target | Meaning of a value | Allowed |
++|---|---|---|---|
++| `capacity` | node | absolute capacity, in the node's own unit | 0 to 1,000,000,000 |
++| `demand_pct` | node that declares demand | percent of the declared demand (100 = unchanged) | 0 to 1000 |
++| `strength` | connection | dependency strength | 0 to 1 |
++| `event_duration` | event (not recovery) | hours the disruption lasts | above 0, at most the model's time limit |
++| `event_pct` | event with a percentage | reduction or shortage percent | above 0 to 100 |
++
++## One-at-a-time sweep
++* 1 to 5 parameters, 2 to 25 distinct values each, at most 100 engine runs in total (including 1 baseline run).
++* Each value is a complete run in which only that one input changed. Values are sorted and duplicates removed.
++* Output per parameter: every run's metrics, a summary (min, max, range of the impact score, trend: flat / increasing /
++  decreasing / non-monotone) and the **largest step** between two neighbouring tested values (a hint where a threshold
++  may lie; it depends on the values chosen).
++* The ranking orders parameters by impact-score range **inside the ranges the user chose**. It is not a ranking of
++  real-world importance.
++
++## Monte Carlo (optional)
++* Seed (whole number), 10 to 500 runs, 1 to 5 parameters, each `uniform{low,high}` or `triangular{low,mode,high}`.
++* Every run draws one value per parameter (in the order listed) and applies all of them together.
++* Sampling: `random.Random(seed).random()` gives u in [0,1); explicit inverse-CDF formulas turn u into a value
++  (uniform: `low + (high-low)u`; triangular: `low + sqrt(u(high-low)(mode-low))` if `u < (mode-low)/(high-low)`, otherwise
++  `high - sqrt((1-u)(high-low)(high-mode))`). Each value is rounded to 6 decimals and kept inside [low, high]; the
++  rounded value is both run and stored, so any stored sample can be re-run exactly. Same seed, runs, distributions and
++  scenario version give identical results.
++* Statistics (n, mean, sample standard deviation, min, p5, p25, p50, p75, p95, max; percentiles by linear interpolation)
++  are computed from the real runs' outputs. Also: a 10-bin histogram of the impact score, Pearson correlation of each
++  sampled input with the score (none if there is no variation), and per node the share of sampled runs in which it
++  was worse off or failed.
++* **The distributions are assumptions entered by the user, not measured or empirically established probabilities.**
++  "Share of runs" is a fraction of sampled runs, not a real-world probability. If no defensible range exists, use the
++  sweep.
++
++## How the impact score behaves in an analysis
++The score of each run is measured against the baseline **of that same run**. Changing a capacity, demand or strength also
++changes that baseline: for example a generator capacity below the baseline demand creates a baseline shortfall, and only
++the additional loss caused by the events is scored. Event percentages and durations do not change the baseline. Unserved
++quantities (scenario and baseline) are recorded in every run so this can be seen.
++
++## Limits and status tracking
++`MAX_SWEEP_RUNS = 100`, `MAX_MC_RUNS = 500`, `MAX_ANALYSIS_SECONDS = 20` (wall clock, checked before each run) in
++`config.py`. Analyses run synchronously inside the request. Invalid input returns 422 and stores nothing; a run or time
++limit returns 422 and stores a `failed` row (so the attempt is visible); an unexpected error returns a generic 500 and a
++`failed` row, with details only in the server log. Status is `completed` or `failed`; there are no stuck "running" rows.
++A background job queue is deferred to Phase 9.
++
++## API
++`GET /api/scenarios/{id}/parameters`, `POST /api/scenarios/{id}/sensitivity`, `POST /api/scenarios/{id}/monte-carlo`,
++`GET /api/analyses?scenario_id=`, `GET /api/analyses/{id}`, `DELETE /api/analyses/{id}`.
+diff --git a/frontend/src/App.tsx b/frontend/src/App.tsx
+index c2948db..a996865 100644
+--- a/frontend/src/App.tsx
++++ b/frontend/src/App.tsx
+@@ -1,5 +1,6 @@
+ import { Route, Routes } from 'react-router-dom'
+ import Layout from './components/Layout'
++import AnalysisView from './pages/AnalysisView'
+ import Compare from './pages/Compare'
+ import ComparisonView from './pages/ComparisonView'
+ import Dashboard from './pages/Dashboard'
+@@ -11,10 +12,11 @@ import Placeholder from './pages/Placeholder'
+ import Results from './pages/Results'
+ import ScenarioEditor from './pages/ScenarioEditor'
+ import Scenarios from './pages/Scenarios'
++import Sensitivity from './pages/Sensitivity'
+ import SimulationResult from './pages/SimulationResult'
+ 
+ const pages: [string, string, number][] = [
+-  ['sensitivity', 'Sensitivity Analysis', 7], ['reports', 'Reports', 8],
++  ['reports', 'Reports', 8],
+ ]
+ 
+ export default function App() {
+@@ -32,6 +34,8 @@ export default function App() {
+         <Route path="compare" element={<Compare />} />
+         <Route path="compare/:cid" element={<ComparisonView />} />
+         <Route path="interventions" element={<Interventions />} />
++        <Route path="sensitivity" element={<Sensitivity />} />
++        <Route path="sensitivity/:analysisId" element={<AnalysisView />} />
+         {pages.map(([path, title, phase]) => (
+           <Route key={path} path={path} element={<Placeholder title={title} phase={phase} />} />
+         ))}
+diff --git a/frontend/src/pages/AnalysisView.tsx b/frontend/src/pages/AnalysisView.tsx
+new file mode 100644
+index 0000000..2ad8961
+--- /dev/null
++++ b/frontend/src/pages/AnalysisView.tsx
+@@ -0,0 +1,61 @@
++import { useEffect, useState } from 'react'
++import { Link, useParams } from 'react-router-dom'
++import { api, formatDate } from '../api/client'
++import McView from '../sensitivity/McView'
++import SweepView from '../sensitivity/SweepView'
++import type { Analysis } from '../types'
++
++export default function AnalysisView() {
++  const { analysisId } = useParams()
++  return <Loader key={analysisId} id={Number(analysisId)} />
++}
++
++function Loader({ id }: { id: number }) {
++  const [data, setData] = useState<Analysis | null>(null)
++  const [error, setError] = useState<string | null>(null)
++  useEffect(() => {
++    let cancelled = false
++    api<Analysis>(`/analyses/${id}`)
++      .then((a) => { if (!cancelled) setData(a) })
++      .catch((e: Error) => { if (!cancelled) setError(e.message) })
++    return () => { cancelled = true }
++  }, [id])
++  if (error)
++    return (
++      <div className="rounded-xl border border-danger/40 bg-danger/10 p-4 text-danger">
++        {error} <Link to="/sensitivity" className="underline">Back to sensitivity analysis</Link>
++      </div>
++    )
++  if (!data) return <div className="text-slate-400">Loading…</div>
++  return <View a={data} />
++}
++
++function View({ a }: { a: Analysis }) {
++  const r = a.result
++  return (
++    <div className="space-y-5">
++      <div className="flex flex-wrap items-center gap-3">
++        <Link to="/sensitivity" className="text-sm text-slate-400 hover:text-accent">← Sensitivity analysis</Link>
++        <h1 className="text-xl font-semibold">{a.kind === 'sweep' ? 'Sensitivity sweep' : 'Monte Carlo analysis'} #{a.id}</h1>
++        <span className="text-xs text-slate-500">
++          {a.scenario.name} v{a.scenario_version} · {a.environment.name} · model v{a.model_version} · {formatDate(a.created_at)}
++        </span>
++      </div>
++
++      <p className="rounded-md border border-white/10 bg-card p-3 text-xs text-slate-300">
++        Educational model with synthetic data, not a validated forecast. This analysis ran on a frozen copy of the scenario
++        version and its graph, so later edits do not change it. The impact score is a modelled index, not a probability.
++      </p>
++
++      {a.status === 'failed' || r === null ? (
++        <div className="rounded-xl border border-danger/40 bg-danger/10 p-4 text-sm text-red-200">
++          This analysis did not complete: {a.error_summary ?? 'unknown reason'}. No results were stored.
++        </div>
++      ) : r.kind === 'sweep' ? (
++        <SweepView result={r} nodes={a.nodes} />
++      ) : (
++        <McView result={r} nodes={a.nodes} />
++      )}
++    </div>
++  )
++}
+diff --git a/frontend/src/pages/Sensitivity.tsx b/frontend/src/pages/Sensitivity.tsx
+new file mode 100644
+index 0000000..00a0fcb
+--- /dev/null
++++ b/frontend/src/pages/Sensitivity.tsx
+@@ -0,0 +1,145 @@
++import { useEffect, useMemo, useState } from 'react'
++import { Link, useNavigate } from 'react-router-dom'
++import { api, del, formatDate, post } from '../api/client'
++import { btn, btnDanger, inputClass } from '../components/formStyles'
++import McBuilder from '../sensitivity/McBuilder'
++import { num3 } from '../sensitivity/helpers'
++import SweepBuilder from '../sensitivity/SweepBuilder'
++import type { AnalysisSummary, MonteCarloBody, ParamCatalog, Scenario, SweepBody } from '../types'
++
++type Tab = 'sweep' | 'monte_carlo'
++
++export default function Sensitivity() {
++  const nav = useNavigate()
++  const [scenarios, setScenarios] = useState<Scenario[] | null>(null)
++  const [history, setHistory] = useState<AnalysisSummary[] | null>(null)
++  const [scenarioId, setScenarioId] = useState<number | null>(null)
++  const [catalog, setCatalog] = useState<ParamCatalog | null>(null)
++  const [tab, setTab] = useState<Tab>('sweep')
++  const [busy, setBusy] = useState(false)
++  const [error, setError] = useState<string | null>(null)
++
++  const loadHistory = () => api<AnalysisSummary[]>('/analyses?limit=50').then(setHistory).catch((e: Error) => setError(e.message))
++
++  useEffect(() => {
++    let cancelled = false
++    Promise.all([api<Scenario[]>('/scenarios'), api<AnalysisSummary[]>('/analyses?limit=50')])
++      .then(([sc, hist]) => {
++        if (cancelled) return
++        const finals = sc.filter((s) => s.status === 'final' && !s.is_archived)
++        setScenarios(finals)
++        setHistory(hist)
++        setScenarioId(finals[0]?.id ?? null)
++      })
++      .catch((e: Error) => { if (!cancelled) setError(e.message) })
++    return () => { cancelled = true }
++  }, [])
++
++  useEffect(() => {
++    if (scenarioId === null) return
++    let cancelled = false
++    api<ParamCatalog>(`/scenarios/${scenarioId}/parameters`)
++      .then((c) => { if (!cancelled) { setCatalog(c); setError(null) } })
++      .catch((e: Error) => { if (!cancelled) { setCatalog(null); setError(e.message) } })
++    return () => { cancelled = true }
++  }, [scenarioId])
++
++  const selected = useMemo(() => scenarios?.find((s) => s.id === scenarioId) ?? null, [scenarios, scenarioId])
++
++  async function run(path: string, body: SweepBody | MonteCarloBody) {
++    if (scenarioId === null) return
++    setBusy(true)
++    setError(null)
++    try {
++      const made = await post<{ id: number }>(`/scenarios/${scenarioId}/${path}`, body)
++      nav(`/sensitivity/${made.id}`)
++    } catch (e) {
++      setError(e instanceof Error ? e.message : 'The analysis failed.')
++      void loadHistory()
++    } finally {
++      setBusy(false)
++    }
++  }
++
++  async function remove(id: number) {
++    if (!window.confirm('Delete this analysis? The scenario and simulations are not affected.')) return
++    try {
++      await del(`/analyses/${id}`)
++      await loadHistory()
++    } catch (e) {
++      setError(e instanceof Error ? e.message : 'Could not delete.')
++    }
++  }
++
++  if (scenarios === null && !error) return <div className="text-slate-400">Loading…</div>
++
++  return (
++    <div className="space-y-6">
++      <header>
++        <h1 className="text-xl font-semibold">Sensitivity &amp; uncertainty analysis</h1>
++        <p className="mt-1 max-w-3xl text-sm text-slate-400">
++          Find out how much the modelled impact depends on an uncertain input. Every number comes from real runs of the
++          deterministic simulation engine on a frozen copy of the scenario you pick. Educational model with synthetic data.
++        </p>
++      </header>
++
++      {error && <div className="rounded-md border border-danger/40 bg-danger/10 p-3 text-sm text-red-200">{error}</div>}
++
++      {scenarios && scenarios.length === 0 ? (
++        <div className="rounded-xl border border-white/10 bg-card p-6 text-sm text-slate-300">
++          Analyses need a finalized scenario version so they stay tied to an exact version.{' '}
++          <Link to="/scenarios" className="text-accent underline">Open the scenario library</Link> to create or finalize one.
++        </div>
++      ) : (
++        <section className="space-y-4 rounded-xl border border-white/10 bg-surface p-4">
++          <label className="block max-w-xl text-xs text-slate-400">
++            Scenario (final versions only)
++            <select className={`${inputClass} mt-1`} value={scenarioId ?? ''} onChange={(e) => setScenarioId(Number(e.target.value))}>
++              {scenarios?.map((s) => <option key={s.id} value={s.id}>{s.name} · v{s.version}</option>)}
++            </select>
++          </label>
++          {selected?.modifications && selected.modifications.length > 0 && (
++            <p className="text-xs text-slate-400">This version includes {selected.modifications.length} intervention(s); added nodes and connections can be varied too.</p>
++          )}
++
++          <div className="flex gap-2" role="tablist">
++            {([['sweep', 'One-at-a-time sweep'], ['monte_carlo', 'Monte Carlo (optional)']] as [Tab, string][]).map(([k, label]) => (
++              <button key={k} role="tab" aria-selected={tab === k}
++                className={`rounded-md px-3 py-1.5 text-sm ${tab === k ? 'bg-accent/20 text-accent' : 'text-slate-400 hover:bg-white/5'}`}
++                onClick={() => setTab(k)}>{label}</button>
++            ))}
++          </div>
++
++          {!catalog ? <div className="text-sm text-slate-400">Loading parameters…</div>
++            : tab === 'sweep'
++              ? <SweepBuilder key={`s${scenarioId}`} catalog={catalog} busy={busy} onRun={(b) => void run('sensitivity', b)} />
++              : <McBuilder key={`m${scenarioId}`} catalog={catalog} busy={busy} onRun={(b) => void run('monte-carlo', b)} />}
++        </section>
++      )}
++
++      <section className="space-y-2">
++        <h2 className="text-sm font-medium">Saved analyses</h2>
++        {history && history.length === 0 && <p className="text-sm text-slate-400">No analyses yet. Run one above.</p>}
++        <ul className="space-y-2">
++          {history?.map((a) => (
++            <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-card p-3 text-sm">
++              <div>
++                <Link to={`/sensitivity/${a.id}`} className="font-medium text-accent hover:underline">
++                  {a.kind === 'sweep' ? 'Sweep' : 'Monte Carlo'} #{a.id}
++                </Link>{' '}
++                <span className="text-slate-400">· {a.scenario_name} v{a.scenario_version} · {formatDate(a.created_at)}</span>
++                <div className="text-xs text-slate-400">
++                  {a.status === 'failed' ? <span className="text-danger">Failed: {a.error_summary}</span>
++                    : a.headline && a.kind === 'sweep'
++                      ? `${a.headline.parameters} parameter(s), ${a.headline.runs} runs. Widest tested range: ${a.headline.top_parameter ?? '—'}`
++                      : a.headline && `${a.headline.parameters} parameter(s), ${a.headline.runs} runs, seed ${a.headline.seed}. Mean impact score ${num3(a.headline.score_mean ?? 0)} (5th–95th percentile ${num3(a.headline.score_p5 ?? 0)}–${num3(a.headline.score_p95 ?? 0)})`}
++                </div>
++              </div>
++              <button className={`${btn} ${btnDanger}`} onClick={() => void remove(a.id)}>Delete</button>
++            </li>
++          ))}
++        </ul>
++      </section>
++    </div>
++  )
++}
+diff --git a/frontend/src/sensitivity/McBuilder.tsx b/frontend/src/sensitivity/McBuilder.tsx
+new file mode 100644
+index 0000000..2ec4be9
+--- /dev/null
++++ b/frontend/src/sensitivity/McBuilder.tsx
+@@ -0,0 +1,102 @@
++import { useState } from 'react'
++import Field from '../components/Field'
++import { btn, btnPrimary, inputClass } from '../components/formStyles'
++import type { MonteCarloBody, ParamCatalog, ParamKind } from '../types'
++import {
++  buildMcBody, KIND_LABEL, KIND_ORDER, makeMcRow, MAX_MC_RUNS, MAX_PARAMS, MIN_MC_RUNS, targetOptions, type McDraft,
++} from './helpers'
++
++interface Props {
++  catalog: ParamCatalog
++  busy: boolean
++  onRun: (body: MonteCarloBody) => void
++}
++
++export default function McBuilder({ catalog, busy, onRun }: Props) {
++  const [seed, setSeed] = useState('42')
++  const [runs, setRuns] = useState('200')
++  const [rows, setRows] = useState<McDraft[]>(() => [makeMcRow(catalog, 'capacity')])
++  const { body, errors } = buildMcBody(seed, runs, rows)
++  const update = (i: number, next: McDraft) => setRows((rs) => rs.map((r, j) => (j === i ? next : r)))
++
++  return (
++    <div className="space-y-4">
++      <p className="rounded-md border border-warn/40 bg-warn/10 p-2 text-xs text-amber-200">
++        The distributions below are <b>assumptions you choose</b>. They are not measured data, and the results are not
++        real-world probabilities. If you have no defensible range for an input, use the one-at-a-time sweep instead.
++      </p>
++
++      <div className="grid gap-3 sm:grid-cols-2">
++        <Field label="Random seed (same seed and inputs = same results)">
++          <input className={inputClass} inputMode="numeric" value={seed} onChange={(e) => setSeed(e.target.value)} />
++        </Field>
++        <Field label={`Number of runs (${MIN_MC_RUNS} to ${MAX_MC_RUNS})`}>
++          <input className={inputClass} inputMode="numeric" value={runs} onChange={(e) => setRuns(e.target.value)} />
++        </Field>
++      </div>
++
++      {rows.map((row, i) => {
++        const options = targetOptions(row.kind, catalog)
++        const current = options.find((o) => o.id === row.targetId)?.current
++        return (
++          <div key={i} className="space-y-3 rounded-lg border border-white/10 bg-card p-3">
++            <div className="grid gap-3 md:grid-cols-[1fr_2fr_auto]">
++              <Field label="What to vary">
++                <select className={inputClass} value={row.kind}
++                  onChange={(e) => update(i, makeMcRow(catalog, e.target.value as ParamKind))}>
++                  {KIND_ORDER.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
++                </select>
++              </Field>
++              <Field label="Target">
++                <select className={inputClass} value={row.targetId ?? ''} disabled={options.length === 0}
++                  onChange={(e) => update(i, makeMcRow(catalog, row.kind, Number(e.target.value)))}>
++                  {options.length === 0 && <option value="">Nothing of this kind in the scenario</option>}
++                  {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
++                </select>
++              </Field>
++              <div className="flex items-end">
++                <button className={btn} disabled={rows.length === 1}
++                  onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}>Remove</button>
++              </div>
++            </div>
++            {current && <p className="text-xs text-slate-400">Current value in this scenario: <b className="text-slate-200">{current}</b></p>}
++            <div className="grid gap-3 sm:grid-cols-4">
++              <Field label="Distribution">
++                <select className={inputClass} value={row.type}
++                  onChange={(e) => update(i, { ...row, type: e.target.value as McDraft['type'] })}>
++                  <option value="triangular">Triangular (low, most likely, high)</option>
++                  <option value="uniform">Uniform (low, high)</option>
++                </select>
++              </Field>
++              <Field label="Low">
++                <input className={inputClass} inputMode="decimal" value={row.low} onChange={(e) => update(i, { ...row, low: e.target.value })} />
++              </Field>
++              {row.type === 'triangular' && (
++                <Field label="Most likely (mode)">
++                  <input className={inputClass} inputMode="decimal" value={row.mode} onChange={(e) => update(i, { ...row, mode: e.target.value })} />
++                </Field>
++              )}
++              <Field label="High">
++                <input className={inputClass} inputMode="decimal" value={row.high} onChange={(e) => update(i, { ...row, high: e.target.value })} />
++              </Field>
++            </div>
++          </div>
++        )
++      })}
++
++      <div className="flex flex-wrap items-center gap-3">
++        <button className={btn} disabled={rows.length >= MAX_PARAMS}
++          onClick={() => setRows((rs) => [...rs, makeMcRow(catalog, 'capacity')])}>+ Add parameter</button>
++        <button className={btnPrimary} disabled={busy || body === null} onClick={() => body && onRun(body)}>
++          {busy ? 'Running…' : 'Run Monte Carlo'}
++        </button>
++        <span className="text-xs text-slate-400">Every run draws all parameters together.</span>
++      </div>
++      {errors.length > 0 && (
++        <ul className="list-disc space-y-0.5 rounded-md border border-warn/40 bg-warn/10 py-2 pl-7 pr-2 text-xs text-amber-200">
++          {errors.map((e, i) => <li key={i}>{e}</li>)}
++        </ul>
++      )}
++    </div>
++  )
++}
+diff --git a/frontend/src/sensitivity/McView.tsx b/frontend/src/sensitivity/McView.tsx
+new file mode 100644
+index 0000000..b6e5160
+--- /dev/null
++++ b/frontend/src/sensitivity/McView.tsx
+@@ -0,0 +1,171 @@
++import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
++import { amount, pct, score } from '../results/format'
++import type { Analysis, MonteCarloResult, Stats } from '../types'
++import { histogramRows, num3 } from './helpers'
++import WarningList from './WarningList'
++
++const TOOLTIP = { background: '#111827', border: '1px solid #243049' }
++const COLS: (keyof Stats)[] = ['mean', 'std', 'min', 'p5', 'p25', 'p50', 'p75', 'p95', 'max']
++
++function StatRow({ label, s }: { label: string; s: Stats }) {
++  return (
++    <tr className="border-t border-white/5">
++      <td className="py-1 pr-3 font-medium">{label}</td>
++      {COLS.map((c) => <td key={c} className="pr-3 tabular-nums">{num3(s[c])}</td>)}
++    </tr>
++  )
++}
++
++export default function McView({ result, nodes }: { result: MonteCarloResult; nodes: Analysis['nodes'] }) {
++  const st = result.stats
++  const hist = histogramRows(result.histogram)
++  const corr = result.correlations.map((c) => ({ name: c.label, value: c.pearson ?? 0, na: c.pearson === null }))
++  const levelOf = new Map(nodes.map((n) => [n.id, n.category]))
++
++  return (
++    <div className="space-y-5">
++      <div className="rounded-md border border-warn/40 bg-warn/10 p-3 text-xs text-amber-200">
++        The input ranges below are <b>assumptions chosen by the user</b>, not measured or empirically established
++        probabilities. Every statistic describes the {result.runs} sampled runs of this model only.
++      </div>
++      <WarningList warnings={result.warnings} />
++
++      <section className="space-y-2 rounded-lg border border-white/10 bg-card p-4">
++        <h3 className="font-medium">Inputs used (seed {result.seed}, {result.runs} runs)</h3>
++        <div className="overflow-x-auto">
++          <table className="w-full min-w-135 text-left text-xs">
++            <thead className="text-slate-400">
++              <tr><th className="py-1 pr-3">Parameter</th><th className="pr-3">Distribution</th><th className="pr-3">Low</th>
++                <th className="pr-3">Mode</th><th className="pr-3">High</th><th className="pr-3">Current</th></tr>
++            </thead>
++            <tbody>
++              {result.distributions.map((d) => (
++                <tr key={`${d.kind}:${d.target_id}`} className="border-t border-white/5">
++                  <td className="py-1 pr-3">{d.label}</td><td className="pr-3">{d.distribution.type}</td>
++                  <td className="pr-3">{amount(d.distribution.low)}</td>
++                  <td className="pr-3">{d.distribution.mode === undefined ? '—' : amount(d.distribution.mode)}</td>
++                  <td className="pr-3">{amount(d.distribution.high)}</td>
++                  <td className="pr-3">{d.baseline_value === null ? 'whole run' : amount(d.baseline_value)}{d.unit && d.baseline_value !== null ? ` ${d.unit}` : ''}</td>
++                </tr>
++              ))}
++            </tbody>
++          </table>
++        </div>
++      </section>
++
++      <section className="space-y-2 rounded-lg border border-white/10 bg-card p-4">
++        <h3 className="font-medium">Statistics over the sampled runs</h3>
++        <p className="text-xs text-slate-400">
++          Scenario as it stands: impact score {score(result.baseline.metrics.impact_score)}. p5 and p95 are the 5th and 95th
++          percentiles of the sampled values.
++        </p>
++        <div className="overflow-x-auto">
++          <table className="w-full min-w-190 text-left text-xs">
++            <thead className="text-slate-400">
++              <tr><th className="py-1 pr-3">Output</th>{COLS.map((c) => <th key={c} className="pr-3">{c}</th>)}</tr>
++            </thead>
++            <tbody>
++              <StatRow label="Impact score (index)" s={st.impact_score} />
++              <StatRow label="Affected nodes" s={st.affected_nodes} />
++              <StatRow label="Failed nodes" s={st.failed_nodes} />
++              <StatRow label="Degraded nodes" s={st.degraded_nodes} />
++              <StatRow label="Impact-hours" s={st.impact_hours} />
++              {Object.entries(st.unserved).map(([k, s]) => <StatRow key={k} label={`Unserved ${k}`} s={s} />)}
++            </tbody>
++          </table>
++        </div>
++        <p className="text-xs text-slate-400">
++          Share of sampled runs in which service was fully restored before the end: {pct(st.restored.share)}
++          {st.restored.stats && <> (recovery time, median {num3(st.restored.stats.p50)} h)</>}.
++        </p>
++      </section>
++
++      <section className="space-y-2 rounded-lg border border-white/10 bg-card p-4">
++        <h3 className="font-medium">Distribution of the impact score</h3>
++        <div className="h-56">
++          <ResponsiveContainer>
++            <BarChart data={hist} margin={{ top: 8, right: 16, bottom: 28, left: 0 }}>
++              <CartesianGrid stroke="#243049" strokeDasharray="3 3" />
++              <XAxis dataKey="label" stroke="#94a3b8" fontSize={10} interval={0} angle={-30} textAnchor="end" height={50} />
++              <YAxis allowDecimals={false} stroke="#94a3b8" fontSize={11} />
++              <Tooltip contentStyle={TOOLTIP} formatter={(v) => [`${v} of ${result.runs} runs`, 'Count']} />
++              <Bar dataKey="count" fill="#22D3EE" isAnimationActive={false} />
++            </BarChart>
++          </ResponsiveContainer>
++        </div>
++        <p className="text-xs text-slate-400">Number of sampled runs per impact-score interval.</p>
++      </section>
++
++      <section className="space-y-2 rounded-lg border border-white/10 bg-card p-4">
++        <h3 className="font-medium">Which sampled input moves the score?</h3>
++        <div style={{ height: 40 + corr.length * 38 }}>
++          <ResponsiveContainer>
++            <BarChart data={corr} layout="vertical" margin={{ left: 8, right: 16 }}>
++              <CartesianGrid stroke="#243049" strokeDasharray="3 3" />
++              <XAxis type="number" domain={[-1, 1]} stroke="#94a3b8" fontSize={11} />
++              <YAxis type="category" dataKey="name" width={190} stroke="#94a3b8" fontSize={11} />
++              <Tooltip contentStyle={TOOLTIP} formatter={(v) => (typeof v === 'number' ? num3(v) : '—')} />
++              <Bar dataKey="value" name="Correlation" isAnimationActive={false}>
++                {corr.map((c) => <Cell key={c.name} fill={c.value < 0 ? '#22C55E' : '#EF4444'} fillOpacity={c.na ? 0.15 : 1} />)}
++              </Bar>
++            </BarChart>
++          </ResponsiveContainer>
++        </div>
++        <p className="text-xs text-slate-400">
++          Pearson correlation between each sampled input and the impact score across the runs (−1 to 1). It describes
++          association inside this model and these ranges only.
++          {result.correlations.some((c) => c.pearson === null) && ' A faint bar means the input or the score did not vary, so no correlation exists.'}
++        </p>
++      </section>
++
++      <section className="space-y-2 rounded-lg border border-white/10 bg-card p-4">
++        <h3 className="font-medium">Nodes most often worse off (share of sampled runs)</h3>
++        <div className="overflow-x-auto">
++          <table className="w-full min-w-135 text-left text-xs">
++            <thead className="text-slate-400">
++              <tr><th className="py-1 pr-3">Node</th><th className="pr-3">Category</th><th className="pr-3">Affected</th>
++                <th className="pr-3">Failed</th><th className="pr-3">Mean service level</th></tr>
++            </thead>
++            <tbody>
++              {result.nodes.map((n) => (
++                <tr key={n.node_id} className="border-t border-white/5">
++                  <td className="py-1 pr-3">{n.name}</td><td className="pr-3">{levelOf.get(n.node_id) ?? '—'}</td>
++                  <td className="pr-3">{pct(n.share_affected)}</td><td className="pr-3">{pct(n.share_failed)}</td>
++                  <td className="pr-3">{num3(n.mean_level)}</td>
++                </tr>
++              ))}
++            </tbody>
++          </table>
++        </div>
++        <p className="text-xs text-slate-400">Shows up to 30 nodes. “Affected” means the node’s service level is lower than in the baseline.</p>
++      </section>
++
++      <details className="rounded-lg border border-white/10 bg-card p-4 text-xs">
++        <summary className="cursor-pointer font-medium text-slate-200">Every sampled run (first 100)</summary>
++        <div className="mt-2 overflow-x-auto">
++          <table className="w-full min-w-135 text-left">
++            <thead className="text-slate-400">
++              <tr><th className="py-1 pr-3">Run</th>
++                {result.distributions.map((d) => <th key={`${d.kind}:${d.target_id}`} className="pr-3">{d.label}</th>)}
++                <th className="pr-3">Impact score</th></tr>
++            </thead>
++            <tbody>
++              {result.samples.slice(0, 100).map((s) => (
++                <tr key={s.run} className="border-t border-white/5">
++                  <td className="py-1 pr-3">{s.run}</td>
++                  {s.values.map((v, i) => <td key={i} className="pr-3 tabular-nums">{num3(v)}</td>)}
++                  <td className="pr-3 tabular-nums">{score(s.impact_score)}</td>
++                </tr>
++              ))}
++            </tbody>
++          </table>
++        </div>
++      </details>
++
++      <section>
++        <h3 className="mb-1 font-medium">How to read this</h3>
++        <ul className="list-disc space-y-1 pl-5 text-xs text-slate-300">{result.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
++      </section>
++    </div>
++  )
++}
+diff --git a/frontend/src/sensitivity/SweepBuilder.tsx b/frontend/src/sensitivity/SweepBuilder.tsx
+new file mode 100644
+index 0000000..cd42dd1
+--- /dev/null
++++ b/frontend/src/sensitivity/SweepBuilder.tsx
+@@ -0,0 +1,88 @@
++import { useState } from 'react'
++import Field from '../components/Field'
++import { btn, btnPrimary, inputClass } from '../components/formStyles'
++import type { ParamCatalog, ParamKind, SweepBody } from '../types'
++import {
++  buildSweepBody, fillValues, KIND_LABEL, KIND_ORDER, makeSweepRow, MAX_PARAMS, MAX_SWEEP_RUNS, targetOptions,
++  type SweepDraft,
++} from './helpers'
++
++interface Props {
++  catalog: ParamCatalog
++  busy: boolean
++  onRun: (body: SweepBody) => void
++}
++
++export default function SweepBuilder({ catalog, busy, onRun }: Props) {
++  const [rows, setRows] = useState<SweepDraft[]>(() => [makeSweepRow(catalog, 'capacity')])
++  const { body, errors, runs } = buildSweepBody(rows)
++  const update = (i: number, next: SweepDraft) => setRows((rs) => rs.map((r, j) => (j === i ? next : r)))
++
++  return (
++    <div className="space-y-4">
++      <p className="text-sm text-slate-400">
++        Change one input at a time over a list of values. Each value is a full run of the simulation engine; every other
++        input stays as it is in the scenario.
++      </p>
++
++      {rows.map((row, i) => {
++        const options = targetOptions(row.kind, catalog)
++        const current = options.find((o) => o.id === row.targetId)?.current
++        return (
++          <div key={i} className="space-y-3 rounded-lg border border-white/10 bg-card p-3">
++            <div className="grid gap-3 md:grid-cols-[1fr_2fr_auto]">
++              <Field label="What to vary">
++                <select className={inputClass} value={row.kind}
++                  onChange={(e) => update(i, makeSweepRow(catalog, e.target.value as ParamKind))}>
++                  {KIND_ORDER.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
++                </select>
++              </Field>
++              <Field label="Target">
++                <select className={inputClass} value={row.targetId ?? ''} disabled={options.length === 0}
++                  onChange={(e) => update(i, makeSweepRow(catalog, row.kind, Number(e.target.value)))}>
++                  {options.length === 0 && <option value="">Nothing of this kind in the scenario</option>}
++                  {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
++                </select>
++              </Field>
++              <div className="flex items-end">
++                <button className={btn} disabled={rows.length === 1}
++                  onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}>Remove</button>
++              </div>
++            </div>
++            {current && <p className="text-xs text-slate-400">Current value in this scenario: <b className="text-slate-200">{current}</b></p>}
++
++            <div className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_1fr_auto]">
++              <Field label="From">
++                <input className={inputClass} inputMode="decimal" value={row.from} onChange={(e) => update(i, { ...row, from: e.target.value })} />
++              </Field>
++              <Field label="To">
++                <input className={inputClass} inputMode="decimal" value={row.to} onChange={(e) => update(i, { ...row, to: e.target.value })} />
++              </Field>
++              <Field label="Number of values">
++                <input className={inputClass} inputMode="numeric" value={row.steps} onChange={(e) => update(i, { ...row, steps: e.target.value })} />
++              </Field>
++              <button className={btn} onClick={() => update(i, fillValues(row))}>Fill evenly</button>
++            </div>
++            <Field label="Values to test (comma separated, you can edit this list)">
++              <input className={inputClass} value={row.valuesText} onChange={(e) => update(i, { ...row, valuesText: e.target.value })} />
++            </Field>
++          </div>
++        )
++      })}
++
++      <div className="flex flex-wrap items-center gap-3">
++        <button className={btn} disabled={rows.length >= MAX_PARAMS}
++          onClick={() => setRows((rs) => [...rs, makeSweepRow(catalog, 'capacity')])}>+ Add parameter</button>
++        <button className={btnPrimary} disabled={busy || body === null} onClick={() => body && onRun(body)}>
++          {busy ? 'Running…' : 'Run sweep'}
++        </button>
++        <span className="text-xs text-slate-400">{runs} engine runs (limit {MAX_SWEEP_RUNS}, includes 1 baseline run)</span>
++      </div>
++      {errors.length > 0 && (
++        <ul className="list-disc space-y-0.5 rounded-md border border-warn/40 bg-warn/10 py-2 pl-7 pr-2 text-xs text-amber-200">
++          {errors.map((e, i) => <li key={i}>{e}</li>)}
++        </ul>
++      )}
++    </div>
++  )
++}
+diff --git a/frontend/src/sensitivity/SweepView.tsx b/frontend/src/sensitivity/SweepView.tsx
+new file mode 100644
+index 0000000..ef999be
+--- /dev/null
++++ b/frontend/src/sensitivity/SweepView.tsx
+@@ -0,0 +1,161 @@
++import { useState } from 'react'
++import { Bar, BarChart, CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
++import { amount, hours, score } from '../results/format'
++import type { Analysis, SweepParamResult, SweepResult } from '../types'
++import {
++  chartSeries, defaultMetric, levelChanges, metricOptions, metricValue, num3, signed, TREND_TEXT, unservedKeys,
++} from './helpers'
++import WarningList from './WarningList'
++
++const TOOLTIP = { background: '#111827', border: '1px solid #243049' }
++
++function ParamCard({ param, result, nodes }: { param: SweepParamResult; result: SweepResult; nodes: Analysis['nodes'] }) {
++  const [metric, setMetric] = useState(defaultMetric(param.kind))
++  const [inspect, setInspect] = useState(0)
++  const keys = unservedKeys(param)
++  const data = chartSeries(param, metric)
++  const xs = [...param.points.map((p) => p.value), ...(param.baseline_value === null ? [] : [param.baseline_value])]
++  const lo = Math.min(...xs)
++  const hi = Math.max(...xs)
++  const step = param.summary.largest_step
++  const unit = param.unit && param.unit !== '%' ? ` ${param.unit}` : param.unit
++  const point = param.points[Math.min(inspect, param.points.length - 1)]
++  const changes = levelChanges(point.node_levels, result.baseline.node_levels, nodes)
++
++  return (
++    <section className="space-y-3 rounded-lg border border-white/10 bg-card p-4">
++      <div className="flex flex-wrap items-start justify-between gap-2">
++        <div>
++          <h3 className="font-medium">{param.label}</h3>
++          <p className="text-xs text-slate-400">
++            Current value: {param.baseline_value === null ? 'the whole run' : `${amount(param.baseline_value)}${unit}`}
++            {' · '}Trend: {TREND_TEXT[param.summary.trend]}
++          </p>
++        </div>
++        <select className="rounded-md border border-white/10 bg-surface px-2 py-1 text-sm" value={metric}
++          aria-label="Metric shown in the chart" onChange={(e) => setMetric(e.target.value)}>
++          {metricOptions(keys).map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
++        </select>
++      </div>
++
++      <div className="h-60">
++        <ResponsiveContainer>
++          <LineChart data={data} margin={{ top: 22, right: 16, bottom: 4, left: 0 }}>
++            <CartesianGrid stroke="#243049" strokeDasharray="3 3" />
++            <XAxis type="number" dataKey="x" domain={[lo, hi]} stroke="#94a3b8" fontSize={11}
++              label={{ value: `${param.label}${unit ? ` (${unit.trim()})` : ''}`, position: 'insideBottom', offset: -2, fill: '#94a3b8', fontSize: 11 }} />
++            <YAxis stroke="#94a3b8" fontSize={11} domain={metric === 'impact_score' ? [0, 1] : ['auto', 'auto']} />
++            <Tooltip contentStyle={TOOLTIP} formatter={(v) => (typeof v === 'number' ? num3(v) : '—')} labelFormatter={(x) => `Value ${x}`} />
++            {param.baseline_value !== null && (
++              <ReferenceLine x={param.baseline_value} stroke="#8B5CF6" strokeDasharray="4 4"
++                label={{ value: 'current', fill: '#8B5CF6', fontSize: 11, position: 'top' }} />
++            )}
++            <Line type="monotone" dataKey="y" stroke="#22D3EE" strokeWidth={2} dot={{ r: 3 }} connectNulls={false} isAnimationActive={false} />
++          </LineChart>
++        </ResponsiveContainer>
++      </div>
++
++      <div className="rounded-md border border-white/10 bg-surface p-2 text-xs text-slate-300">
++        {step ? (
++          <>
++            <b>Largest change in impact score</b> between {amount(step.between[0])} and {amount(step.between[1])}{unit}
++            {' '}({signed(step.score_change)}). A threshold may lie inside that interval; test more values there to locate it.
++          </>
++        ) : (
++          <>The impact score does not change across the tested values.</>
++        )}
++        {param.kind === 'event_duration' && param.summary.trend === 'flat' && (
++          <> Duration does not change the peak impact score; see impact-hours and recovery time.</>
++        )}
++      </div>
++
++      <div className="overflow-x-auto">
++        <table className="w-full min-w-190 text-left text-xs">
++          <thead className="text-slate-400">
++            <tr>
++              <th className="py-1 pr-3">Value</th><th className="pr-3">Impact score</th><th className="pr-3">Affected</th>
++              <th className="pr-3">Failed / degraded</th><th className="pr-3">Impact-hours</th><th className="pr-3">Recovered at</th>
++              {keys.map((k) => <th key={k} className="pr-3">Unserved {k}</th>)}
++            </tr>
++          </thead>
++          <tbody>
++            {param.points.map((p) => (
++              <tr key={p.value} className="border-t border-white/5">
++                <td className="py-1 pr-3 font-medium">
++                  {amount(p.value)}{p.value === param.baseline_value && <span className="ml-1 text-plasma">(current)</span>}
++                </td>
++                <td className="pr-3">{score(p.metrics.impact_score)}</td>
++                <td className="pr-3">{p.metrics.affected_nodes}</td>
++                <td className="pr-3">{p.metrics.failed_nodes} / {p.metrics.degraded_nodes}</td>
++                <td className="pr-3">{num3(p.metrics.impact_hours)}</td>
++                <td className="pr-3">{p.metrics.recovered_at === null ? '—' : hours(p.metrics.recovered_at)}</td>
++                {keys.map((k) => <td key={k} className="pr-3">{amount(metricValue(p.metrics, `unserved:${k}`) ?? 0)}</td>)}
++              </tr>
++            ))}
++          </tbody>
++        </table>
++      </div>
++
++      <details className="text-xs">
++        <summary className="cursor-pointer text-slate-300">Which nodes change? (compared with the scenario as it is now)</summary>
++        <div className="mt-2 space-y-2">
++          <label className="text-slate-400">Tested value{' '}
++            <select className="rounded-md border border-white/10 bg-surface px-2 py-1" value={inspect}
++              onChange={(e) => setInspect(Number(e.target.value))}>
++              {param.points.map((p, i) => <option key={p.value} value={i}>{amount(p.value)}</option>)}
++            </select>
++          </label>
++          {changes.length === 0 ? <p className="text-slate-400">No node’s service level differs from the current scenario.</p> : (
++            <ul className="space-y-0.5">
++              {changes.map((c) => (
++                <li key={c.id}>{c.name}: {num3(c.before)} → {num3(c.after)} <span className="text-slate-400">({signed(c.delta)})</span></li>
++              ))}
++            </ul>
++          )}
++        </div>
++      </details>
++    </section>
++  )
++}
++
++export default function SweepView({ result, nodes }: { result: SweepResult; nodes: Analysis['nodes'] }) {
++  const b = result.baseline.metrics
++  const rank = result.ranking.map((r) => ({ name: r.label, range: r.score_range }))
++  return (
++    <div className="space-y-5">
++      <WarningList warnings={result.warnings} />
++      <div className="rounded-lg border border-white/10 bg-card p-3 text-sm">
++        <b>Scenario as it stands (no parameter changed):</b> impact score {score(b.impact_score)}, {b.affected_nodes} affected nodes,
++        {' '}{b.failed_nodes} failed, {b.degraded_nodes} degraded. {result.runs} engine runs in this sweep.
++      </div>
++
++      {result.ranking.length > 1 && (
++        <section className="space-y-2 rounded-lg border border-white/10 bg-card p-4">
++          <h3 className="font-medium">Which tested range moves the score most?</h3>
++          <div style={{ height: 40 + rank.length * 38 }}>
++            <ResponsiveContainer>
++              <BarChart data={rank} layout="vertical" margin={{ left: 8, right: 16 }}>
++                <CartesianGrid stroke="#243049" strokeDasharray="3 3" />
++                <XAxis type="number" domain={[0, 1]} stroke="#94a3b8" fontSize={11} />
++                <YAxis type="category" dataKey="name" width={190} stroke="#94a3b8" fontSize={11} />
++                <Tooltip contentStyle={TOOLTIP} formatter={(v) => (typeof v === 'number' ? num3(v) : '—')} />
++                <Bar dataKey="range" name="Impact score range" fill="#8B5CF6" isAnimationActive={false} />
++              </BarChart>
++            </ResponsiveContainer>
++          </div>
++          <p className="text-xs text-slate-400">
++            Bars show max minus min impact score inside the ranges <i>you</i> chose. A wider range you chose will look more
++            important; this is not a ranking of real-world importance.
++          </p>
++        </section>
++      )}
++
++      {result.parameters.map((p) => <ParamCard key={`${p.kind}:${p.target_id}`} param={p} result={result} nodes={nodes} />)}
++
++      <section>
++        <h3 className="mb-1 font-medium">How to read this</h3>
++        <ul className="list-disc space-y-1 pl-5 text-xs text-slate-300">{result.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
++      </section>
++    </div>
++  )
++}
+diff --git a/frontend/src/sensitivity/WarningList.tsx b/frontend/src/sensitivity/WarningList.tsx
+new file mode 100644
+index 0000000..179b77c
+--- /dev/null
++++ b/frontend/src/sensitivity/WarningList.tsx
+@@ -0,0 +1,17 @@
++import type { SimWarning } from '../types'
++
++const TONE = { error: 'border-danger/50 bg-danger/10 text-red-200', warning: 'border-warn/50 bg-warn/10 text-amber-200',
++  info: 'border-white/15 bg-white/5 text-slate-300' } as const
++
++export default function WarningList({ warnings }: { warnings: SimWarning[] }) {
++  if (warnings.length === 0) return null
++  return (
++    <ul className="space-y-1.5">
++      {warnings.map((w, i) => (
++        <li key={i} className={`rounded-md border px-2 py-1.5 text-xs ${TONE[w.level]}`}>
++          <span className="font-medium uppercase">{w.level}</span> · <span className="text-slate-400">{w.source}</span> · {w.message}
++        </li>
++      ))}
++    </ul>
++  )
++}
+diff --git a/frontend/src/sensitivity/fixtures/catalog.json b/frontend/src/sensitivity/fixtures/catalog.json
+new file mode 100644
+index 0000000..0dd5fae
+--- /dev/null
++++ b/frontend/src/sensitivity/fixtures/catalog.json
+@@ -0,0 +1,517 @@
++{
++ "nodes": [
++  {
++   "id": 1,
++   "name": "Primary Grid Supply",
++   "category": "electricity",
++   "capacity": 1000.0,
++   "unit": "kW",
++   "has_demand": false
++  },
++  {
++   "id": 2,
++   "name": "Backup Diesel Generator",
++   "category": "electricity",
++   "capacity": 400.0,
++   "unit": "kW",
++   "has_demand": false
++  },
++  {
++   "id": 3,
++   "name": "Main Substation",
++   "category": "electricity",
++   "capacity": 1000.0,
++   "unit": "kW",
++   "has_demand": false
++  },
++  {
++   "id": 4,
++   "name": "Municipal Water Supply",
++   "category": "water",
++   "capacity": 500.0,
++   "unit": "kL/day",
++   "has_demand": false
++  },
++  {
++   "id": 5,
++   "name": "Water Pump House",
++   "category": "water",
++   "capacity": 500.0,
++   "unit": "kL/day",
++   "has_demand": true
++  },
++  {
++   "id": 6,
++   "name": "Overhead Water Tank",
++   "category": "water",
++   "capacity": 400.0,
++   "unit": "kL/day",
++   "has_demand": false
++  },
++  {
++   "id": 7,
++   "name": "Drainage Network",
++   "category": "drainage",
++   "capacity": 300.0,
++   "unit": "kL/day",
++   "has_demand": true
++  },
++  {
++   "id": 8,
++   "name": "Campus Network Hub",
++   "category": "communication",
++   "capacity": 10.0,
++   "unit": "Gbps",
++   "has_demand": true
++  },
++  {
++   "id": 9,
++   "name": "Main Gate Road",
++   "category": "road",
++   "capacity": 600.0,
++   "unit": "veh/h",
++   "has_demand": false
++  },
++  {
++   "id": 10,
++   "name": "Central Avenue",
++   "category": "road",
++   "capacity": 600.0,
++   "unit": "veh/h",
++   "has_demand": false
++  },
++  {
++   "id": 11,
++   "name": "North Service Road",
++   "category": "road",
++   "capacity": 300.0,
++   "unit": "veh/h",
++   "has_demand": false
++  },
++  {
++   "id": 12,
++   "name": "East Ring Road",
++   "category": "road",
++   "capacity": 300.0,
++   "unit": "veh/h",
++   "has_demand": false
++  },
++  {
++   "id": 13,
++   "name": "Campus Shuttle Route",
++   "category": "transport",
++   "capacity": 200.0,
++   "unit": "passengers/h",
++   "has_demand": false
++  },
++  {
++   "id": 14,
++   "name": "Administration Building",
++   "category": "building",
++   "capacity": 0.0,
++   "unit": "kW",
++   "has_demand": true
++  },
++  {
++   "id": 15,
++   "name": "Central Library",
++   "category": "building",
++   "capacity": 0.0,
++   "unit": "kW",
++   "has_demand": true
++  },
++  {
++   "id": 16,
++   "name": "Science Block",
++   "category": "building",
++   "capacity": 0.0,
++   "unit": "kW",
++   "has_demand": true
++  },
++  {
++   "id": 17,
++   "name": "Engineering Block",
++   "category": "building",
++   "capacity": 0.0,
++   "unit": "kW",
++   "has_demand": true
++  },
++  {
++   "id": 18,
++   "name": "Lecture Hall Complex",
++   "category": "building",
++   "capacity": 0.0,
++   "unit": "kW",
++   "has_demand": true
++  },
++  {
++   "id": 19,
++   "name": "Hostel Block A",
++   "category": "building",
++   "capacity": 0.0,
++   "unit": "kW",
++   "has_demand": true
++  },
++  {
++   "id": 20,
++   "name": "Cafeteria",
++   "category": "building",
++   "capacity": 0.0,
++   "unit": "kW",
++   "has_demand": true
++  },
++  {
++   "id": 21,
++   "name": "Health Center",
++   "category": "building",
++   "capacity": 0.0,
++   "unit": "kW",
++   "has_demand": true
++  }
++ ],
++ "edges": [
++  {
++   "id": 1,
++   "label": "Primary Grid Supply -> Main Substation",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 2,
++   "label": "Backup Diesel Generator -> Main Substation",
++   "relationship_type": "backup",
++   "strength": 0.8
++  },
++  {
++   "id": 3,
++   "label": "Municipal Water Supply -> Water Pump House",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 4,
++   "label": "Water Pump House -> Overhead Water Tank",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 5,
++   "label": "Main Gate Road -> Central Avenue",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 6,
++   "label": "Main Gate Road -> North Service Road",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 7,
++   "label": "Main Gate Road -> East Ring Road",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 8,
++   "label": "Central Avenue -> Campus Shuttle Route",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 9,
++   "label": "East Ring Road -> Campus Shuttle Route",
++   "relationship_type": "backup",
++   "strength": 0.7
++  },
++  {
++   "id": 10,
++   "label": "Main Substation -> Water Pump House",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 11,
++   "label": "Main Substation -> Campus Network Hub",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 12,
++   "label": "Main Substation -> Drainage Network",
++   "relationship_type": "partial",
++   "strength": 0.5
++  },
++  {
++   "id": 13,
++   "label": "Main Substation -> Administration Building",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 14,
++   "label": "Overhead Water Tank -> Administration Building",
++   "relationship_type": "partial",
++   "strength": 0.4
++  },
++  {
++   "id": 15,
++   "label": "Main Substation -> Central Library",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 16,
++   "label": "Overhead Water Tank -> Central Library",
++   "relationship_type": "partial",
++   "strength": 0.4
++  },
++  {
++   "id": 17,
++   "label": "Main Substation -> Science Block",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 18,
++   "label": "Overhead Water Tank -> Science Block",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 19,
++   "label": "Main Substation -> Engineering Block",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 20,
++   "label": "Overhead Water Tank -> Engineering Block",
++   "relationship_type": "partial",
++   "strength": 0.4
++  },
++  {
++   "id": 21,
++   "label": "Main Substation -> Lecture Hall Complex",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 22,
++   "label": "Overhead Water Tank -> Lecture Hall Complex",
++   "relationship_type": "partial",
++   "strength": 0.4
++  },
++  {
++   "id": 23,
++   "label": "Main Substation -> Hostel Block A",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 24,
++   "label": "Overhead Water Tank -> Hostel Block A",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 25,
++   "label": "Main Substation -> Cafeteria",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 26,
++   "label": "Overhead Water Tank -> Cafeteria",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 27,
++   "label": "Main Substation -> Health Center",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 28,
++   "label": "Overhead Water Tank -> Health Center",
++   "relationship_type": "required",
++   "strength": 1.0
++  },
++  {
++   "id": 29,
++   "label": "Drainage Network -> Hostel Block A",
++   "relationship_type": "partial",
++   "strength": 0.5
++  },
++  {
++   "id": 30,
++   "label": "Drainage Network -> Cafeteria",
++   "relationship_type": "partial",
++   "strength": 0.5
++  },
++  {
++   "id": 31,
++   "label": "Drainage Network -> Science Block",
++   "relationship_type": "partial",
++   "strength": 0.4
++  },
++  {
++   "id": 32,
++   "label": "Drainage Network -> Health Center",
++   "relationship_type": "partial",
++   "strength": 0.5
++  },
++  {
++   "id": 33,
++   "label": "Campus Network Hub -> Administration Building",
++   "relationship_type": "partial",
++   "strength": 0.6
++  },
++  {
++   "id": 34,
++   "label": "Campus Network Hub -> Central Library",
++   "relationship_type": "partial",
++   "strength": 0.5
++  },
++  {
++   "id": 35,
++   "label": "Campus Network Hub -> Engineering Block",
++   "relationship_type": "partial",
++   "strength": 0.5
++  },
++  {
++   "id": 36,
++   "label": "Campus Network Hub -> Science Block",
++   "relationship_type": "partial",
++   "strength": 0.4
++  },
++  {
++   "id": 37,
++   "label": "Campus Network Hub -> Lecture Hall Complex",
++   "relationship_type": "partial",
++   "strength": 0.4
++  },
++  {
++   "id": 38,
++   "label": "Campus Network Hub -> Health Center",
++   "relationship_type": "partial",
++   "strength": 0.4
++  },
++  {
++   "id": 39,
++   "label": "Central Avenue -> Administration Building",
++   "relationship_type": "partial",
++   "strength": 0.5
++  },
++  {
++   "id": 40,
++   "label": "Central Avenue -> Central Library",
++   "relationship_type": "partial",
++   "strength": 0.5
++  },
++  {
++   "id": 41,
++   "label": "Central Avenue -> Science Block",
++   "relationship_type": "partial",
++   "strength": 0.5
++  },
++  {
++   "id": 42,
++   "label": "Central Avenue -> Engineering Block",
++   "relationship_type": "partial",
++   "strength": 0.5
++  },
++  {
++   "id": 43,
++   "label": "Central Avenue -> Lecture Hall Complex",
++   "relationship_type": "partial",
++   "strength": 0.6
++  },
++  {
++   "id": 44,
++   "label": "Central Avenue -> Cafeteria",
++   "relationship_type": "partial",
++   "strength": 0.4
++  },
++  {
++   "id": 45,
++   "label": "North Service Road -> Hostel Block A",
++   "relationship_type": "partial",
++   "strength": 0.6
++  },
++  {
++   "id": 46,
++   "label": "North Service Road -> Cafeteria",
++   "relationship_type": "partial",
++   "strength": 0.4
++  },
++  {
++   "id": 47,
++   "label": "North Service Road -> Health Center",
++   "relationship_type": "partial",
++   "strength": 0.6
++  },
++  {
++   "id": 48,
++   "label": "Campus Shuttle Route -> Hostel Block A",
++   "relationship_type": "partial",
++   "strength": 0.4
++  },
++  {
++   "id": 49,
++   "label": "Campus Shuttle Route -> Engineering Block",
++   "relationship_type": "partial",
++   "strength": 0.3
++  },
++  {
++   "id": 50,
++   "label": "Campus Shuttle Route -> Lecture Hall Complex",
++   "relationship_type": "partial",
++   "strength": 0.3
++  }
++ ],
++ "events": [
++  {
++   "id": 1,
++   "label": "Infrastructure failure on 'Primary Grid Supply' (t=0h)",
++   "event_type": "failure",
++   "duration": null,
++   "can_vary_duration": true,
++   "pct": null,
++   "can_vary_pct": false
++  }
++ ],
++ "kinds": [
++  {
++   "kind": "capacity",
++   "label": "Node capacity",
++   "target": "node",
++   "hint": "Absolute capacity, in the node's own unit."
++  },
++  {
++   "kind": "demand_pct",
++   "label": "Node demand (% of nominal)",
++   "target": "node",
++   "hint": "100 = the declared demand."
++  },
++  {
++   "kind": "strength",
++   "label": "Dependency strength",
++   "target": "edge",
++   "hint": "A number from 0 to 1."
++  },
++  {
++   "kind": "event_duration",
++   "label": "Event duration (hours)",
++   "target": "event",
++   "hint": "How long the disruption lasts."
++  },
++  {
++   "kind": "event_pct",
++   "label": "Event percentage",
++   "target": "event",
++   "hint": "The reduction or shortage percentage, above 0 and at most 100."
++  }
++ ]
++}
+\ No newline at end of file
+diff --git a/frontend/src/sensitivity/fixtures/list.json b/frontend/src/sensitivity/fixtures/list.json
+new file mode 100644
+index 0000000..cd1fb27
+--- /dev/null
++++ b/frontend/src/sensitivity/fixtures/list.json
+@@ -0,0 +1 @@
++[{"id": 2, "scenario_id": 1, "scenario_name": "Primary electricity supply failure", "scenario_version": 1, "kind": "monte_carlo", "status": "completed", "model_version": "1.0.0", "error_summary": null, "created_at": "2026-11-27T08:45:26.312071", "completed_at": "2026-11-27T08:45:26.311565", "headline": {"parameters": 2, "runs": 30, "seed": 42, "score_mean": 0.37108, "score_p5": 0.218387, "score_p95": 0.500464}}, {"id": 1, "scenario_id": 1, "scenario_name": "Primary electricity supply failure", "scenario_version": 1, "kind": "sweep", "status": "completed", "model_version": "1.0.0", "error_summary": null, "created_at": "2026-11-27T08:45:26.256495", "completed_at": "2026-11-27T08:45:26.254671", "headline": {"parameters": 2, "runs": 8, "top_parameter": "Capacity of 'Backup Diesel Generator'", "top_score_range": 0.590909}}]
+\ No newline at end of file
+diff --git a/frontend/src/sensitivity/fixtures/montecarlo.json b/frontend/src/sensitivity/fixtures/montecarlo.json
+new file mode 100644
+index 0000000..008c2ff
+--- /dev/null
++++ b/frontend/src/sensitivity/fixtures/montecarlo.json
+@@ -0,0 +1 @@
++{"id": 2, "scenario_id": 1, "scenario_name": "Primary electricity supply failure", "scenario_version": 1, "kind": "monte_carlo", "status": "completed", "model_version": "1.0.0", "error_summary": null, "created_at": "2026-11-27T08:45:26.312071", "completed_at": "2026-11-27T08:45:26.311565", "config": {"seed": 42, "runs": 30, "parameters": [{"kind": "capacity", "target_id": 2, "distribution": {"type": "triangular", "low": 200.0, "high": 1000.0, "mode": 400.0}}, {"kind": "demand_pct", "target_id": 15, "distribution": {"type": "uniform", "low": 80.0, "high": 120.0}}]}, "result": {"kind": "monte_carlo", "seed": 42, "runs": 30, "distributions": [{"kind": "capacity", "target_id": 2, "label": "Capacity of 'Backup Diesel Generator'", "unit": "kW", "baseline_value": 400.0, "distribution": {"type": "triangular", "low": 200.0, "high": 1000.0, "mode": 400.0}}, {"kind": "demand_pct", "target_id": 15, "label": "Demand of 'Central Library' (% of nominal)", "unit": "%", "baseline_value": 100.0, "distribution": {"type": "uniform", "low": 80.0, "high": 120.0}}], "baseline": {"metrics": {"impact_score": 0.45522, "affected_nodes": 14, "failed_nodes": 1, "degraded_nodes": 13, "impact_hours": 0.0, "recovered_at": null, "peak_time": 0.0, "unserved": {"electricity (kW)": 470.0, "water (kL/day)": 127.468354}, "baseline_unserved": {"electricity (kW)": 0.0, "water (kL/day)": 0.0}}, "node_levels": {"1": 0.0, "2": 1.0, "3": 0.405063, "4": 1.0, "5": 0.405063, "6": 0.613732, "7": 0.702532, "8": 0.405063, "9": 1.0, "10": 1.0, "11": 1.0, "12": 1.0, "13": 1.0, "14": 0.220226, "15": 0.240602, "16": 0.271941, "17": 0.240602, "18": 0.260977, "19": 0.344817, "20": 0.344817, "21": 0.262759}}, "stats": {"impact_score": {"n": 30, "mean": 0.37108, "std": 0.10495, "min": 0.153783, "p5": 0.218387, "p25": 0.273605, "p50": 0.393053, "p75": 0.46185, "p95": 0.500464, "max": 0.529039}, "affected_nodes": {"n": 30, "mean": 13.733333, "std": 0.449776, "min": 13.0, "p5": 13.0, "p25": 13.25, "p50": 14.0, "p75": 14.0, "p95": 14.0, "max": 14.0}, "failed_nodes": {"n": 30, "mean": 1.0, "std": 0.0, "min": 1.0, "p5": 1.0, "p25": 1.0, "p50": 1.0, "p75": 1.0, "p95": 1.0, "max": 1.0}, "degraded_nodes": {"n": 30, "mean": 12.733333, "std": 0.449776, "min": 12.0, "p5": 12.0, "p25": 12.25, "p50": 13.0, "p75": 13.0, "p95": 13.0, "max": 13.0}, "impact_hours": {"n": 30, "mean": 0.0, "std": 0.0, "min": 0.0, "p5": 0.0, "p25": 0.0, "p50": 0.0, "p75": 0.0, "p95": 0.0, "max": 0.0}, "unserved": {"electricity (kW)": {"n": 30, "mean": 366.280432, "std": 129.781381, "min": 100.072562, "p5": 177.463153, "p25": 249.519506, "p50": 389.4718, "p75": 479.582067, "p95": 527.607653, "max": 569.439887}, "water (kL/day)": {"n": 30, "mean": 73.970771, "std": 66.164733, "min": 0.0, "p5": 0.0, "p25": 1.612531, "p50": 76.658873, "p75": 133.01905, "p95": 165.645596, "max": 192.486526}}, "restored": {"share": 0.0, "stats": null}}, "histogram": {"edges": [0.153783, 0.191309, 0.228834, 0.26636, 0.303885, 0.341411, 0.378937, 0.416462, 0.453988, 0.491513, 0.529039], "counts": [1, 1, 6, 2, 4, 0, 2, 4, 6, 4]}, "correlations": [{"label": "Capacity of 'Backup Diesel Generator'", "pearson": -0.998932}, {"label": "Demand of 'Central Library' (% of nominal)", "pearson": -0.083601}], "nodes": [{"node_id": 1, "name": "Primary Grid Supply", "share_affected": 1.0, "share_failed": 1.0, "mean_level": 0.0}, {"node_id": 14, "name": "Administration Building", "share_affected": 1.0, "share_failed": 0.0, "mean_level": 0.37827}, {"node_id": 20, "name": "Cafeteria", "share_affected": 1.0, "share_failed": 0.0, "mean_level": 0.479143}, {"node_id": 8, "name": "Campus Network Hub", "share_affected": 1.0, "share_failed": 0.0, "mean_level": 0.53473}, {"node_id": 15, "name": "Central Library", "share_affected": 1.0, "share_failed": 0.0, "mean_level": 0.398414}, {"node_id": 7, "name": "Drainage Network", "share_affected": 1.0, "share_failed": 0.0, "mean_level": 0.767365}, {"node_id": 17, "name": "Engineering Block", "share_affected": 1.0, "share_failed": 0.0, "mean_level": 0.398414}, {"node_id": 21, "name": "Health Center", "share_affected": 1.0, "share_failed": 0.0, "mean_level": 0.400835}, {"node_id": 19, "name": "Hostel Block A", "share_affected": 1.0, "share_failed": 0.0, "mean_level": 0.479143}, {"node_id": 18, "name": "Lecture Hall Complex", "share_affected": 1.0, "share_failed": 0.0, "mean_level": 0.418558}, {"node_id": 3, "name": "Main Substation", "share_affected": 1.0, "share_failed": 0.0, "mean_level": 0.53473}, {"node_id": 16, "name": "Science Block", "share_affected": 1.0, "share_failed": 0.0, "mean_level": 0.409826}, {"node_id": 5, "name": "Water Pump House", "share_affected": 1.0, "share_failed": 0.0, "mean_level": 0.53473}, {"node_id": 6, "name": "Overhead Water Tank", "share_affected": 0.733333, "share_failed": 0.0, "mean_level": 0.775367}, {"node_id": 2, "name": "Backup Diesel Generator", "share_affected": 0.0, "share_failed": 0.0, "mean_level": 1.0}, {"node_id": 13, "name": "Campus Shuttle Route", "share_affected": 0.0, "share_failed": 0.0, "mean_level": 1.0}, {"node_id": 10, "name": "Central Avenue", "share_affected": 0.0, "share_failed": 0.0, "mean_level": 1.0}, {"node_id": 12, "name": "East Ring Road", "share_affected": 0.0, "share_failed": 0.0, "mean_level": 1.0}, {"node_id": 9, "name": "Main Gate Road", "share_affected": 0.0, "share_failed": 0.0, "mean_level": 1.0}, {"node_id": 4, "name": "Municipal Water Supply", "share_affected": 0.0, "share_failed": 0.0, "mean_level": 1.0}, {"node_id": 11, "name": "North Service Road", "share_affected": 0.0, "share_failed": 0.0, "mean_level": 1.0}], "samples": [{"run": 1, "values": [583.977, 81.00043], "impact_score": 0.32966}, {"run": 2, "values": [410.09668, 88.92843], "impact_score": 0.446567}, {"run": 3, "values": [644.340307, 107.067979], "impact_score": 0.297549}, {"run": 4, "values": [772.505368, 83.477553], "impact_score": 0.205699}, {"run": 5, "values": [473.238644, 81.191889], "impact_score": 0.404915}, {"run": 6, "values": [387.034959, 100.214212], "impact_score": 0.462907}, {"run": 7, "values": [265.159459, 87.953506], "impact_score": 0.529039}, {"run": 8, "values": [590.054309, 101.797659], "impact_score": 0.333721}, {"run": 9, "values": [387.804418, 103.570627], "impact_score": 0.463188}, {"run": 10, "values": [697.554334, 80.25995], "impact_score": 0.253087}, {"run": 11, "values": [694.70218, 107.925576], "impact_score": 0.265623}, {"run": 12, "values": [437.25694, 86.21918], "impact_score": 0.429185}, {"run": 13, "values": [856.690107, 93.463782], "impact_score": 0.153783}, {"run": 14, "values": [321.816809, 83.868655], "impact_score": 0.49722}, {"run": 15, "values": [729.440017, 104.149041], "impact_score": 0.242509}, {"run": 16, "values": [695.732965, 109.189271], "impact_score": 0.265464}, {"run": 17, "values": [528.183811, 118.924631], "impact_score": 0.381191}, {"run": 18, "values": [453.828325, 102.081625], "impact_score": 0.423141}, {"run": 19, "values": [713.843118, 104.74079], "impact_score": 0.252533}, {"run": 20, "values": [742.355501, 103.094086], "impact_score": 0.233894}, {"run": 21, "values": [623.429265, 81.832975], "impact_score": 0.301484}, {"run": 22, "values": [390.95477, 91.575519], "impact_score": 0.458679}, {"run": 23, "values": [312.989895, 89.311635], "impact_score": 0.503118}, {"run": 24, "values": [327.122888, 91.118944], "impact_score": 0.495517}, {"run": 25, "values": [581.823642, 94.593287], "impact_score": 0.33661}, {"run": 26, "values": [450.169903, 88.380281], "impact_score": 0.42169}, {"run": 27, "values": [406.830003, 117.466184], "impact_score": 0.45516}, {"run": 28, "values": [588.973219, 104.36524], "impact_score": 0.335477}, {"run": 29, "values": [365.475629, 109.165072], "impact_score": 0.477215}, {"run": 30, "values": [361.692297, 95.178218], "impact_score": 0.476586}], "notes": ["The distributions are assumptions entered by the user. They are not measured or empirically established probabilities.", "Every run draws one value per parameter, independently, and applies them all together.", "'Share of runs' means the fraction of sampled runs. It is not a real-world probability.", "With the same seed, run count, distributions and scenario version, the results are identical.", "The impact score of each run is measured against the baseline of that same run, so sampled capacities, demands and strengths also move the baseline. Event percentages and durations do not."], "warnings": []}, "environment": {"id": 1, "name": "NEXUS Campus", "model_version": "1.0.0", "is_demo": true}, "scenario": {"id": 1, "name": "Primary electricity supply failure", "version": 1, "description": "The primary grid feed to the campus fails at t=0.", "assumptions": ["NEXUS Campus is synthetic demonstration data, not real infrastructure.", "The event starts at t=0 and lasts for the whole simulation (no duration is set).", "The backup diesel generator is modelled as a backup supplier of the Main Substation. Whether it covers demand is calculated by the engine."]}, "nodes": [{"id": 1, "name": "Primary Grid Supply", "category": "electricity"}, {"id": 2, "name": "Backup Diesel Generator", "category": "electricity"}, {"id": 3, "name": "Main Substation", "category": "electricity"}, {"id": 4, "name": "Municipal Water Supply", "category": "water"}, {"id": 5, "name": "Water Pump House", "category": "water"}, {"id": 6, "name": "Overhead Water Tank", "category": "water"}, {"id": 7, "name": "Drainage Network", "category": "drainage"}, {"id": 8, "name": "Campus Network Hub", "category": "communication"}, {"id": 9, "name": "Main Gate Road", "category": "road"}, {"id": 10, "name": "Central Avenue", "category": "road"}, {"id": 11, "name": "North Service Road", "category": "road"}, {"id": 12, "name": "East Ring Road", "category": "road"}, {"id": 13, "name": "Campus Shuttle Route", "category": "transport"}, {"id": 14, "name": "Administration Building", "category": "building"}, {"id": 15, "name": "Central Library", "category": "building"}, {"id": 16, "name": "Science Block", "category": "building"}, {"id": 17, "name": "Engineering Block", "category": "building"}, {"id": 18, "name": "Lecture Hall Complex", "category": "building"}, {"id": 19, "name": "Hostel Block A", "category": "building"}, {"id": 20, "name": "Cafeteria", "category": "building"}, {"id": 21, "name": "Health Center", "category": "building"}]}
+\ No newline at end of file
+diff --git a/frontend/src/sensitivity/fixtures/sweep.json b/frontend/src/sensitivity/fixtures/sweep.json
+new file mode 100644
+index 0000000..09f4f6d
+--- /dev/null
++++ b/frontend/src/sensitivity/fixtures/sweep.json
+@@ -0,0 +1 @@
++{"id": 1, "scenario_id": 1, "scenario_name": "Primary electricity supply failure", "scenario_version": 1, "kind": "sweep", "status": "completed", "model_version": "1.0.0", "error_summary": null, "created_at": "2026-11-27T08:45:26.256495", "completed_at": "2026-11-27T08:45:26.254671", "config": {"parameters": [{"kind": "capacity", "target_id": 2, "values": [0.0, 400.0, 800.0, 1200.0]}, {"kind": "event_duration", "target_id": 1, "values": [4.0, 8.0, 12.0]}]}, "result": {"kind": "sweep", "runs": 8, "baseline": {"metrics": {"impact_score": 0.45522, "affected_nodes": 14, "failed_nodes": 1, "degraded_nodes": 13, "impact_hours": 0.0, "recovered_at": null, "peak_time": 0.0, "unserved": {"electricity (kW)": 470.0, "water (kL/day)": 127.468354}, "baseline_unserved": {"electricity (kW)": 0.0, "water (kL/day)": 0.0}}, "node_levels": {"1": 0.0, "2": 1.0, "3": 0.405063, "4": 1.0, "5": 0.405063, "6": 0.613732, "7": 0.702532, "8": 0.405063, "9": 1.0, "10": 1.0, "11": 1.0, "12": 1.0, "13": 1.0, "14": 0.220226, "15": 0.240602, "16": 0.271941, "17": 0.240602, "18": 0.260977, "19": 0.344817, "20": 0.344817, "21": 0.262759}}, "parameters": [{"kind": "capacity", "target_id": 2, "label": "Capacity of 'Backup Diesel Generator'", "unit": "kW", "baseline_value": 400.0, "points": [{"value": 0.0, "metrics": {"impact_score": 0.655844, "affected_nodes": 14, "failed_nodes": 13, "degraded_nodes": 1, "impact_hours": 0.0, "recovered_at": null, "peak_time": 0.0, "unserved": {"electricity (kW)": 790.0, "water (kL/day)": 330.0}, "baseline_unserved": {"electricity (kW)": 0.0, "water (kL/day)": 0.0}}, "node_levels": {"1": 0.0, "2": 1.0, "3": 0.0, "4": 1.0, "5": 0.0, "6": 0.0, "7": 0.5, "8": 0.0, "9": 1.0, "10": 1.0, "11": 1.0, "12": 1.0, "13": 1.0, "14": 0.0, "15": 0.0, "16": 0.0, "17": 0.0, "18": 0.0, "19": 0.0, "20": 0.0, "21": 0.0}}, {"value": 400.0, "metrics": {"impact_score": 0.45522, "affected_nodes": 14, "failed_nodes": 1, "degraded_nodes": 13, "impact_hours": 0.0, "recovered_at": null, "peak_time": 0.0, "unserved": {"electricity (kW)": 470.0, "water (kL/day)": 127.468354}, "baseline_unserved": {"electricity (kW)": 0.0, "water (kL/day)": 0.0}}, "node_levels": {"1": 0.0, "2": 1.0, "3": 0.405063, "4": 1.0, "5": 0.405063, "6": 0.613732, "7": 0.702532, "8": 0.405063, "9": 1.0, "10": 1.0, "11": 1.0, "12": 1.0, "13": 1.0, "14": 0.220226, "15": 0.240602, "16": 0.271941, "17": 0.240602, "18": 0.260977, "19": 0.344817, "20": 0.344817, "21": 0.262759}}, {"value": 800.0, "metrics": {"impact_score": 0.195179, "affected_nodes": 13, "failed_nodes": 1, "degraded_nodes": 12, "impact_hours": 0.0, "recovered_at": null, "peak_time": 0.0, "unserved": {"electricity (kW)": 150.0, "water (kL/day)": 0.0}, "baseline_unserved": {"electricity (kW)": 0.0, "water (kL/day)": 0.0}}, "node_levels": {"1": 0.0, "2": 1.0, "3": 0.810127, "4": 1.0, "5": 0.810127, "6": 1.0, "7": 0.905063, "8": 0.810127, "9": 1.0, "10": 1.0, "11": 1.0, "12": 1.0, "13": 1.0, "14": 0.717834, "15": 0.733216, "16": 0.72017, "17": 0.733216, "18": 0.748598, "19": 0.771671, "20": 0.771671, "21": 0.713063}}, {"value": 1200.0, "metrics": {"impact_score": 0.064935, "affected_nodes": 1, "failed_nodes": 1, "degraded_nodes": 0, "impact_hours": 0.0, "recovered_at": null, "peak_time": 0.0, "unserved": {"electricity (kW)": 0.0, "water (kL/day)": 0.0}, "baseline_unserved": {"electricity (kW)": 0.0, "water (kL/day)": 0.0}}, "node_levels": {"1": 0.0, "2": 1.0, "3": 1.0, "4": 1.0, "5": 1.0, "6": 1.0, "7": 1.0, "8": 1.0, "9": 1.0, "10": 1.0, "11": 1.0, "12": 1.0, "13": 1.0, "14": 1.0, "15": 1.0, "16": 1.0, "17": 1.0, "18": 1.0, "19": 1.0, "20": 1.0, "21": 1.0}}], "summary": {"score_min": 0.064935, "score_max": 0.655844, "score_range": 0.590909, "affected_range": 13, "trend": "decreasing", "largest_step": {"between": [400.0, 800.0], "score_change": -0.260041}}}, {"kind": "event_duration", "target_id": 1, "label": "Duration of Infrastructure failure on 'Primary Grid Supply' (t=0h)", "unit": "h", "baseline_value": null, "points": [{"value": 4.0, "metrics": {"impact_score": 0.45522, "affected_nodes": 14, "failed_nodes": 1, "degraded_nodes": 13, "impact_hours": 1.820879, "recovered_at": 4.0, "peak_time": 0.0, "unserved": {"electricity (kW)": 470.0, "water (kL/day)": 127.468354}, "baseline_unserved": {"electricity (kW)": 0.0, "water (kL/day)": 0.0}}, "node_levels": {"1": 0.0, "2": 1.0, "3": 0.405063, "4": 1.0, "5": 0.405063, "6": 0.613732, "7": 0.702532, "8": 0.405063, "9": 1.0, "10": 1.0, "11": 1.0, "12": 1.0, "13": 1.0, "14": 0.220226, "15": 0.240602, "16": 0.271941, "17": 0.240602, "18": 0.260977, "19": 0.344817, "20": 0.344817, "21": 0.262759}}, {"value": 8.0, "metrics": {"impact_score": 0.45522, "affected_nodes": 14, "failed_nodes": 1, "degraded_nodes": 13, "impact_hours": 3.641759, "recovered_at": 8.0, "peak_time": 0.0, "unserved": {"electricity (kW)": 470.0, "water (kL/day)": 127.468354}, "baseline_unserved": {"electricity (kW)": 0.0, "water (kL/day)": 0.0}}, "node_levels": {"1": 0.0, "2": 1.0, "3": 0.405063, "4": 1.0, "5": 0.405063, "6": 0.613732, "7": 0.702532, "8": 0.405063, "9": 1.0, "10": 1.0, "11": 1.0, "12": 1.0, "13": 1.0, "14": 0.220226, "15": 0.240602, "16": 0.271941, "17": 0.240602, "18": 0.260977, "19": 0.344817, "20": 0.344817, "21": 0.262759}}, {"value": 12.0, "metrics": {"impact_score": 0.45522, "affected_nodes": 14, "failed_nodes": 1, "degraded_nodes": 13, "impact_hours": 5.462638, "recovered_at": 12.0, "peak_time": 0.0, "unserved": {"electricity (kW)": 470.0, "water (kL/day)": 127.468354}, "baseline_unserved": {"electricity (kW)": 0.0, "water (kL/day)": 0.0}}, "node_levels": {"1": 0.0, "2": 1.0, "3": 0.405063, "4": 1.0, "5": 0.405063, "6": 0.613732, "7": 0.702532, "8": 0.405063, "9": 1.0, "10": 1.0, "11": 1.0, "12": 1.0, "13": 1.0, "14": 0.220226, "15": 0.240602, "16": 0.271941, "17": 0.240602, "18": 0.260977, "19": 0.344817, "20": 0.344817, "21": 0.262759}}], "summary": {"score_min": 0.45522, "score_max": 0.45522, "score_range": 0.0, "affected_range": 0, "trend": "flat", "largest_step": null}}], "ranking": [{"label": "Capacity of 'Backup Diesel Generator'", "kind": "capacity", "target_id": 2, "score_range": 0.590909, "affected_range": 13, "trend": "decreasing"}, {"label": "Duration of Infrastructure failure on 'Primary Grid Supply' (t=0h)", "kind": "event_duration", "target_id": 1, "score_range": 0.0, "affected_range": 0, "trend": "flat"}], "notes": ["Each tested value changes ONE input. Every other input stays at its current value.", "Each value is a complete run of the deterministic simulation; nothing is interpolated between tested values.", "Results describe the model's response inside the tested ranges only. The ranking compares ranges you chose, so it is not a ranking of real-world importance.", "The impact score of each run is measured against the baseline of that same run. Changing a capacity, demand or dependency strength also changes that baseline (a capacity below the baseline demand creates a baseline shortfall, and only the additional loss is scored). Event percentages and durations do not change the baseline."], "warnings": []}, "environment": {"id": 1, "name": "NEXUS Campus", "model_version": "1.0.0", "is_demo": true}, "scenario": {"id": 1, "name": "Primary electricity supply failure", "version": 1, "description": "The primary grid feed to the campus fails at t=0.", "assumptions": ["NEXUS Campus is synthetic demonstration data, not real infrastructure.", "The event starts at t=0 and lasts for the whole simulation (no duration is set).", "The backup diesel generator is modelled as a backup supplier of the Main Substation. Whether it covers demand is calculated by the engine."]}, "nodes": [{"id": 1, "name": "Primary Grid Supply", "category": "electricity"}, {"id": 2, "name": "Backup Diesel Generator", "category": "electricity"}, {"id": 3, "name": "Main Substation", "category": "electricity"}, {"id": 4, "name": "Municipal Water Supply", "category": "water"}, {"id": 5, "name": "Water Pump House", "category": "water"}, {"id": 6, "name": "Overhead Water Tank", "category": "water"}, {"id": 7, "name": "Drainage Network", "category": "drainage"}, {"id": 8, "name": "Campus Network Hub", "category": "communication"}, {"id": 9, "name": "Main Gate Road", "category": "road"}, {"id": 10, "name": "Central Avenue", "category": "road"}, {"id": 11, "name": "North Service Road", "category": "road"}, {"id": 12, "name": "East Ring Road", "category": "road"}, {"id": 13, "name": "Campus Shuttle Route", "category": "transport"}, {"id": 14, "name": "Administration Building", "category": "building"}, {"id": 15, "name": "Central Library", "category": "building"}, {"id": 16, "name": "Science Block", "category": "building"}, {"id": 17, "name": "Engineering Block", "category": "building"}, {"id": 18, "name": "Lecture Hall Complex", "category": "building"}, {"id": 19, "name": "Hostel Block A", "category": "building"}, {"id": 20, "name": "Cafeteria", "category": "building"}, {"id": 21, "name": "Health Center", "category": "building"}]}
+\ No newline at end of file
+diff --git a/frontend/src/sensitivity/helpers.test.ts b/frontend/src/sensitivity/helpers.test.ts
+new file mode 100644
+index 0000000..57998eb
+--- /dev/null
++++ b/frontend/src/sensitivity/helpers.test.ts
+@@ -0,0 +1,220 @@
++import { describe, expect, it } from 'vitest'
++import type { ParamCatalog, RunMetrics, SweepParamResult } from '../types'
++import {
++  baselineOf, buildMcBody, buildSweepBody, chartSeries, checkValue, defaultMetric, fillValues, histogramRows,
++  levelChanges, linspace, makeMcRow, makeSweepRow, metricOptions, metricValue, parseValues, suggestRange,
++  sweepRuns, targetOptions, unservedKeys,
++} from './helpers'
++
++const cat: ParamCatalog = {
++  nodes: [
++    { id: 1, name: 'Generator', category: 'electricity', capacity: 400, unit: 'kW', has_demand: false },
++    { id: 2, name: 'Library', category: 'building', capacity: 0, unit: '', has_demand: true },
++  ],
++  edges: [{ id: 7, label: 'Generator -> Library', relationship_type: 'required', strength: 0.8 }],
++  events: [
++    { id: 3, label: 'Failure of Grid', event_type: 'failure', duration: null, can_vary_duration: true, pct: null, can_vary_pct: false },
++    { id: 4, label: 'Recovery of Grid', event_type: 'recovery', duration: null, can_vary_duration: false, pct: null, can_vary_pct: false },
++    { id: 5, label: 'Water -50%', event_type: 'resource_shortage', duration: 6, can_vary_duration: true, pct: 50, can_vary_pct: true },
++  ],
++  kinds: [],
++}
++
++describe('linspace and parseValues', () => {
++  it('spaces values evenly and includes both ends', () => {
++    expect(linspace(0, 1000, 5)).toEqual([0, 250, 500, 750, 1000])
++    expect(linspace(0, 1, 4)).toEqual([0, 0.333333, 0.666667, 1])
++    expect(linspace(5, 5, 1)).toEqual([5])
++    expect(linspace(0, 10, 0)).toEqual([])
++    expect(linspace(NaN, 10, 3)).toEqual([])
++  })
++
++  it('reads comma, space and semicolon separated numbers and drops duplicates', () => {
++    expect(parseValues('0, 200 400;600,200')).toEqual({ values: [0, 200, 400, 600], error: null })
++    expect(parseValues('  ')).toEqual({ values: [], error: null })
++    expect(parseValues('1e3, -2.5').values).toEqual([1000, -2.5])
++  })
++
++  it('reports the first thing that is not a number', () => {
++    expect(parseValues('1, abc, 3').error).toBe('“abc” is not a number')
++    expect(parseValues('1, Infinity').error).toBe('“Infinity” is not a number')
++  })
++})
++
++describe('checkValue mirrors the server', () => {
++  it('accepts and rejects by kind', () => {
++    expect(checkValue('capacity', 0)).toBeNull()
++    expect(checkValue('capacity', -1)).toMatch(/outside/)
++    expect(checkValue('strength', 1)).toBeNull()
++    expect(checkValue('strength', 1.01)).toMatch(/outside 0 to 1/)
++    expect(checkValue('demand_pct', 1001)).toMatch(/outside 0 to 1000/)
++    expect(checkValue('event_pct', 0)).toMatch(/above 0/)
++    expect(checkValue('event_pct', 100)).toBeNull()
++    expect(checkValue('event_duration', 0)).toMatch(/above 0/)
++  })
++})
++
++describe('targets and ranges', () => {
++  it('lists only the targets that apply to each kind', () => {
++    expect(targetOptions('capacity', cat).map((o) => o.id)).toEqual([1, 2])
++    expect(targetOptions('demand_pct', cat).map((o) => o.id)).toEqual([2])
++    expect(targetOptions('strength', cat)[0].label).toBe('Generator -> Library (required)')
++    expect(targetOptions('event_duration', cat).map((o) => o.id)).toEqual([3, 5])   // not the recovery event
++    expect(targetOptions('event_pct', cat).map((o) => o.id)).toEqual([5])
++    expect(targetOptions('capacity', cat)[0].current).toBe('400 kW')
++    expect(targetOptions('event_duration', cat)[0].current).toBe('the whole run')
++  })
++
++  it('finds the current value', () => {
++    expect(baselineOf('capacity', 1, cat)).toBe(400)
++    expect(baselineOf('demand_pct', 2, cat)).toBe(100)
++    expect(baselineOf('strength', 7, cat)).toBe(0.8)
++    expect(baselineOf('event_duration', 3, cat)).toBeNull()
++    expect(baselineOf('event_pct', 5, cat)).toBe(50)
++    expect(baselineOf('capacity', null, cat)).toBeNull()
++  })
++
++  it('suggests a range around the current value', () => {
++    expect(suggestRange('capacity', 400)).toEqual({ from: 0, to: 800, steps: 5 })
++    expect(suggestRange('capacity', 0)).toEqual({ from: 0, to: 100, steps: 5 })
++    expect(suggestRange('event_duration', 6)).toEqual({ from: 3, to: 12, steps: 5 })
++    expect(suggestRange('event_duration', null)).toEqual({ from: 1, to: 24, steps: 5 })
++    expect(suggestRange('strength', 0.8)).toEqual({ from: 0, to: 1, steps: 5 })
++  })
++})
++
++describe('sweep body', () => {
++  it('builds a request from a row and counts the runs, baseline included', () => {
++    const row = makeSweepRow(cat, 'capacity', 1)
++    expect(row.valuesText).toBe('0, 200, 400, 600, 800')
++    const out = buildSweepBody([row])
++    expect(out.errors).toEqual([])
++    expect(out.runs).toBe(6)
++    expect(out.body).toEqual({ parameters: [{ kind: 'capacity', target_id: 1, values: [0, 200, 400, 600, 800] }] })
++  })
++
++  it('fills values from from/to/steps', () => {
++    const row = fillValues({ ...makeSweepRow(cat, 'capacity', 1), from: '100', to: '300', steps: '3' })
++    expect(row.valuesText).toBe('100, 200, 300')
++    const unchanged = fillValues({ ...row, from: 'x' })
++    expect(unchanged.valuesText).toBe('100, 200, 300')
++  })
++
++  it('explains what is wrong', () => {
++    const base = makeSweepRow(cat, 'capacity', 1)
++    expect(buildSweepBody([]).errors).toEqual(['Add at least one parameter.'])
++    expect(buildSweepBody([{ ...base, targetId: null }]).errors[0]).toMatch(/choose what to vary/)
++    expect(buildSweepBody([{ ...base, valuesText: '5' }]).errors[0]).toMatch(/at least 2 different values/)
++    expect(buildSweepBody([{ ...base, valuesText: '5, 5, 5' }]).errors[0]).toMatch(/at least 2/)
++    expect(buildSweepBody([{ ...base, valuesText: '5, nope' }]).errors[0]).toMatch(/not a number/)
++    expect(buildSweepBody([{ ...base, valuesText: '-5, 10' }]).errors[0]).toMatch(/outside/)
++    expect(buildSweepBody([base, base]).errors[0]).toMatch(/listed twice/)
++    const many = Array.from({ length: 26 }, (_, i) => i).join(',')
++    expect(buildSweepBody([{ ...base, valuesText: many }]).errors[0]).toMatch(/at most 25/)
++  })
++
++  it('refuses sweeps above 100 runs', () => {
++    const vals = Array.from({ length: 25 }, (_, i) => i * 10).join(', ')
++    const rows = [
++      { ...makeSweepRow(cat, 'capacity', 1), valuesText: vals },
++      { ...makeSweepRow(cat, 'capacity', 2), valuesText: vals },
++      { ...makeSweepRow(cat, 'strength', 7), valuesText: Array.from({ length: 25 }, (_, i) => i / 25).join(', ') },
++      { ...makeSweepRow(cat, 'event_pct', 5), valuesText: Array.from({ length: 25 }, (_, i) => i + 1).join(', ') },
++    ]
++    expect(sweepRuns(rows)).toBe(101)
++    const out = buildSweepBody(rows)
++    expect(out.body).toBeNull()
++    expect(out.errors).toContain('This needs 101 runs; the limit is 100.')
++  })
++})
++
++describe('Monte Carlo body', () => {
++  it('builds triangular and uniform distributions', () => {
++    const row = makeMcRow(cat, 'capacity', 1)
++    expect(row).toMatchObject({ type: 'triangular', low: '0', mode: '400', high: '800' })
++    const tri = buildMcBody('42', '200', [row])
++    expect(tri.errors).toEqual([])
++    expect(tri.body).toEqual({ seed: 42, runs: 200, parameters: [
++      { kind: 'capacity', target_id: 1, distribution: { type: 'triangular', low: 0, high: 800, mode: 400 } }] })
++    const uni = buildMcBody('1', '10', [{ ...row, type: 'uniform' }])
++    expect(uni.body?.parameters[0].distribution).toEqual({ type: 'uniform', low: 0, high: 800 })
++  })
++
++  it('puts the mode in the middle when the current value is outside the range', () => {
++    expect(makeMcRow(cat, 'event_duration', 3).mode).toBe('12.5')      // whole-run event: range 1..24
++  })
++
++  it('checks seed, runs and distributions', () => {
++    const row = makeMcRow(cat, 'capacity', 1)
++    expect(buildMcBody('-1', '200', [row]).errors[0]).toMatch(/seed/)
++    expect(buildMcBody('1.5', '200', [row]).errors[0]).toMatch(/seed/)
++    expect(buildMcBody('1', '9', [row]).errors[0]).toMatch(/runs/)
++    expect(buildMcBody('1', '501', [row]).errors[0]).toMatch(/runs/)
++    expect(buildMcBody('1', '20', [{ ...row, low: '10', high: '5' }]).errors[0]).toMatch(/low must be below high/)
++    expect(buildMcBody('1', '20', [{ ...row, mode: '900' }]).errors[0]).toMatch(/mode must lie/)
++    expect(buildMcBody('1', '20', [{ ...row, low: '' }]).errors[0]).toMatch(/must be numbers/)
++    expect(buildMcBody('1', '20', [{ ...row, low: '-5' }]).errors[0]).toMatch(/outside/)
++    expect(buildMcBody('1', '20', [row, row]).errors[0]).toMatch(/listed twice/)
++    expect(buildMcBody('1', '20', []).errors[0]).toMatch(/at least one/)
++  })
++})
++
++const metrics = (score: number, over: Partial<RunMetrics> = {}): RunMetrics => ({
++  impact_score: score, affected_nodes: 3, failed_nodes: 1, degraded_nodes: 2, impact_hours: 1.5, recovered_at: null,
++  peak_time: 0, unserved: { 'electricity (kW)': 40 }, baseline_unserved: { 'electricity (kW)': 0 }, ...over,
++})
++
++describe('chart helpers', () => {
++  const param: SweepParamResult = {
++    kind: 'capacity', target_id: 1, label: 'Capacity of Generator', unit: 'kW', baseline_value: 400,
++    points: [
++      { value: 0, metrics: metrics(0.8, { recovered_at: 6 }), node_levels: {} },
++      { value: 400, metrics: metrics(0.2), node_levels: {} },
++    ],
++    summary: { score_min: 0.2, score_max: 0.8, score_range: 0.6, affected_range: 0, trend: 'decreasing', largest_step: null },
++  }
++
++  it('reads any metric from a run', () => {
++    const m = metrics(0.5, { recovered_at: 8 })
++    expect(metricValue(m, 'impact_score')).toBe(0.5)
++    expect(metricValue(m, 'failed_nodes')).toBe(1)
++    expect(metricValue(m, 'recovered_at')).toBe(8)
++    expect(metricValue(metrics(0.5), 'recovered_at')).toBeNull()
++    expect(metricValue(m, 'unserved:electricity (kW)')).toBe(40)
++    expect(metricValue(m, 'unserved:water (kL/day)')).toBe(0)
++  })
++
++  it('builds series, keeping gaps as null', () => {
++    expect(chartSeries(param, 'impact_score')).toEqual([{ x: 0, y: 0.8 }, { x: 400, y: 0.2 }])
++    expect(chartSeries(param, 'recovered_at')).toEqual([{ x: 0, y: 6 }, { x: 400, y: null }])
++    expect(unservedKeys(param)).toEqual(['electricity (kW)'])
++  })
++
++  it('offers a metric list and a sensible default per kind', () => {
++    expect(metricOptions(['electricity (kW)']).map((o) => o.key)).toEqual([
++      'impact_score', 'affected_nodes', 'failed_nodes', 'degraded_nodes', 'impact_hours', 'recovered_at', 'unserved:electricity (kW)'])
++    expect(defaultMetric('event_duration')).toBe('impact_hours')
++    expect(defaultMetric('capacity')).toBe('impact_score')
++  })
++
++  it('labels histogram bins', () => {
++    expect(histogramRows({ edges: [0, 0.5, 1], counts: [3, 7] })).toEqual([
++      { label: '0–0.5', count: 3 }, { label: '0.5–1', count: 7 }])
++    expect(histogramRows({ edges: [0.455, 0.455], counts: [20] })).toEqual([{ label: '0.455', count: 20 }])
++  })
++})
++
++describe('levelChanges', () => {
++  const nodes = [
++    { id: 1, name: 'B', category: 'building' as const }, { id: 2, name: 'A', category: 'building' as const },
++    { id: 3, name: 'C', category: 'road' as const },
++  ]
++  it('lists only nodes whose level changed, worst first', () => {
++    const rows = levelChanges({ '1': 0.4, '2': 0.9, '3': 1 }, { '1': 1, '2': 1, '3': 1 }, nodes)
++    expect(rows.map((r) => [r.name, +r.delta.toFixed(2)])).toEqual([['B', -0.6], ['A', -0.1]])
++  })
++  it('breaks ties by name and ignores tiny differences', () => {
++    const rows = levelChanges({ '1': 0.5, '2': 0.5, '3': 0.99999 }, { '1': 1, '2': 1, '3': 1 }, nodes)
++    expect(rows.map((r) => r.name)).toEqual(['A', 'B'])
++  })
++})
+diff --git a/frontend/src/sensitivity/helpers.ts b/frontend/src/sensitivity/helpers.ts
+new file mode 100644
+index 0000000..59fa45e
+--- /dev/null
++++ b/frontend/src/sensitivity/helpers.ts
+@@ -0,0 +1,276 @@
++import type {
++  Analysis, Distribution, MonteCarloBody, ParamCatalog, ParamKind, RunMetrics, SweepBody, SweepParamResult, Trend,
++} from '../types'
++
++export const MAX_PARAMS = 5
++export const MAX_VALUES = 25
++export const MAX_SWEEP_RUNS = 100
++export const MIN_MC_RUNS = 10
++export const MAX_MC_RUNS = 500
++export const MAX_SEED = 2_147_483_647
++
++export const KIND_ORDER: ParamKind[] = ['capacity', 'demand_pct', 'strength', 'event_duration', 'event_pct']
++export const KIND_LABEL: Record<ParamKind, string> = {
++  capacity: 'Node capacity',
++  demand_pct: 'Node demand (% of nominal)',
++  strength: 'Dependency strength',
++  event_duration: 'Event duration (hours)',
++  event_pct: 'Event percentage',
++}
++
++const round6 = (x: number) => Math.round(x * 1e6) / 1e6
++
++/** Three decimals, no trailing zeros. */
++export const num3 = (x: number) => String(+x.toFixed(3))
++
++/** `steps` evenly spaced numbers from `from` to `to`, both included. */
++export function linspace(from: number, to: number, steps: number): number[] {
++  const n = Math.floor(steps)
++  if (!Number.isFinite(from) || !Number.isFinite(to) || !Number.isFinite(n) || n < 1) return []
++  if (n === 1) return [round6(from)]
++  return Array.from({ length: n }, (_, i) => round6(from + ((to - from) * i) / (n - 1)))
++}
++
++/** "0, 200 400; 600" -> [0, 200, 400, 600]. Duplicates are dropped; anything that is not a number is an error. */
++export function parseValues(text: string): { values: number[]; error: string | null } {
++  const values: number[] = []
++  for (const token of text.split(/[,;\s]+/).filter((t) => t !== '')) {
++    const v = Number(token)
++    if (!Number.isFinite(v)) return { values: [], error: `“${token}” is not a number` }
++    if (!values.includes(v)) values.push(v)
++  }
++  return { values, error: null }
++}
++
++/** Mirrors the server's rules, so mistakes show up before the request is sent. The server still checks everything. */
++export function checkValue(kind: ParamKind, v: number): string | null {
++  if (!Number.isFinite(v)) return 'values must be numbers'
++  if (kind === 'capacity' && (v < 0 || v > 1e9)) return `capacity ${v} is outside 0 to 1,000,000,000`
++  if (kind === 'demand_pct' && (v < 0 || v > 1000)) return `demand ${v}% is outside 0 to 1000`
++  if (kind === 'strength' && (v < 0 || v > 1)) return `strength ${v} is outside 0 to 1`
++  if (kind === 'event_duration' && v <= 0) return `duration ${v} h must be above 0`
++  if (kind === 'event_pct' && (v <= 0 || v > 100)) return `percentage ${v} must be above 0 and at most 100`
++  return null
++}
++
++// ---------- targets ----------
++export interface TargetOption { id: number; label: string; current: string }
++
++export function targetOptions(kind: ParamKind, cat: ParamCatalog): TargetOption[] {
++  switch (kind) {
++    case 'capacity':
++      return cat.nodes.map((n) => ({ id: n.id, label: n.name, current: `${num3(n.capacity)}${n.unit ? ` ${n.unit}` : ''}` }))
++    case 'demand_pct':
++      return cat.nodes.filter((n) => n.has_demand).map((n) => ({ id: n.id, label: n.name, current: '100% (declared demand)' }))
++    case 'strength':
++      return cat.edges.map((e) => ({ id: e.id, label: `${e.label} (${e.relationship_type})`, current: num3(e.strength) }))
++    case 'event_duration':
++      return cat.events.filter((e) => e.can_vary_duration).map((e) => ({
++        id: e.id, label: e.label, current: e.duration === null ? 'the whole run' : `${num3(e.duration)} h`,
++      }))
++    case 'event_pct':
++      return cat.events.filter((e) => e.can_vary_pct).map((e) => ({
++        id: e.id, label: e.label, current: e.pct === null ? '—' : `${num3(e.pct)}%`,
++      }))
++  }
++}
++
++/** The number the scenario uses today (null = not a number, e.g. an event that lasts the whole run). */
++export function baselineOf(kind: ParamKind, id: number | null, cat: ParamCatalog): number | null {
++  if (id === null) return null
++  if (kind === 'capacity') return cat.nodes.find((n) => n.id === id)?.capacity ?? null
++  if (kind === 'demand_pct') return 100
++  if (kind === 'strength') return cat.edges.find((e) => e.id === id)?.strength ?? null
++  if (kind === 'event_duration') return cat.events.find((e) => e.id === id)?.duration ?? null
++  return cat.events.find((e) => e.id === id)?.pct ?? null
++}
++
++/** A sensible first range around the current value. The user can change everything. */
++export function suggestRange(kind: ParamKind, baseline: number | null): { from: number; to: number; steps: number } {
++  switch (kind) {
++    case 'capacity':
++      return { from: 0, to: baseline && baseline > 0 ? round6(baseline * 2) : 100, steps: 5 }
++    case 'demand_pct':
++      return { from: 50, to: 150, steps: 5 }
++    case 'strength':
++      return { from: 0, to: 1, steps: 5 }
++    case 'event_duration':
++      return baseline && baseline > 0
++        ? { from: round6(baseline / 2), to: round6(baseline * 2), steps: 5 }
++        : { from: 1, to: 24, steps: 5 }
++    case 'event_pct':
++      return { from: 20, to: 100, steps: 5 }
++  }
++}
++
++// ---------- sweep drafts ----------
++export interface SweepDraft {
++  kind: ParamKind
++  targetId: number | null
++  from: string
++  to: string
++  steps: string
++  valuesText: string
++}
++
++export function makeSweepRow(cat: ParamCatalog, kind: ParamKind, targetId?: number): SweepDraft {
++  const id = targetId ?? targetOptions(kind, cat)[0]?.id ?? null
++  const r = suggestRange(kind, baselineOf(kind, id, cat))
++  return { kind, targetId: id, from: String(r.from), to: String(r.to), steps: String(r.steps),
++    valuesText: linspace(r.from, r.to, r.steps).join(', ') }
++}
++
++export function fillValues(row: SweepDraft): SweepDraft {
++  const vals = linspace(Number(row.from), Number(row.to), Number(row.steps))
++  return vals.length ? { ...row, valuesText: vals.join(', ') } : row
++}
++
++export function sweepRuns(rows: SweepDraft[]): number {
++  return 1 + rows.reduce((sum, r) => sum + parseValues(r.valuesText).values.length, 0)
++}
++
++export function buildSweepBody(rows: SweepDraft[]): { body: SweepBody | null; errors: string[]; runs: number } {
++  const errors: string[] = []
++  const parameters: SweepBody['parameters'] = []
++  const seen = new Set<string>()
++  if (rows.length === 0) errors.push('Add at least one parameter.')
++  if (rows.length > MAX_PARAMS) errors.push(`Use at most ${MAX_PARAMS} parameters.`)
++  rows.forEach((r, i) => {
++    const who = `Parameter ${i + 1}`
++    if (r.targetId === null) return void errors.push(`${who}: choose what to vary.`)
++    const key = `${r.kind}:${r.targetId}`
++    if (seen.has(key)) return void errors.push(`${who}: the same parameter is listed twice.`)
++    seen.add(key)
++    const { values, error } = parseValues(r.valuesText)
++    if (error) return void errors.push(`${who}: ${error}.`)
++    if (values.length < 2) return void errors.push(`${who}: give at least 2 different values.`)
++    if (values.length > MAX_VALUES) return void errors.push(`${who}: at most ${MAX_VALUES} values.`)
++    const bad = values.map((v) => checkValue(r.kind, v)).find((m) => m !== null)
++    if (bad) return void errors.push(`${who}: ${bad}.`)
++    parameters.push({ kind: r.kind, target_id: r.targetId, values })
++  })
++  const runs = sweepRuns(rows)
++  if (runs > MAX_SWEEP_RUNS) errors.push(`This needs ${runs} runs; the limit is ${MAX_SWEEP_RUNS}.`)
++  return { body: errors.length ? null : { parameters }, errors, runs }
++}
++
++// ---------- Monte Carlo drafts ----------
++export interface McDraft {
++  kind: ParamKind
++  targetId: number | null
++  type: 'uniform' | 'triangular'
++  low: string
++  mode: string
++  high: string
++}
++
++export function makeMcRow(cat: ParamCatalog, kind: ParamKind, targetId?: number): McDraft {
++  const id = targetId ?? targetOptions(kind, cat)[0]?.id ?? null
++  const base = baselineOf(kind, id, cat)
++  const r = suggestRange(kind, base)
++  const mode = base !== null && base >= r.from && base <= r.to ? base : round6((r.from + r.to) / 2)
++  return { kind, targetId: id, type: 'triangular', low: String(r.from), mode: String(mode), high: String(r.to) }
++}
++
++const isInt = (s: string) => s.trim() !== '' && Number.isInteger(Number(s))
++
++export function buildMcBody(seed: string, runs: string, rows: McDraft[]): { body: MonteCarloBody | null; errors: string[] } {
++  const errors: string[] = []
++  const parameters: MonteCarloBody['parameters'] = []
++  const seen = new Set<string>()
++  if (!isInt(seed) || Number(seed) < 0 || Number(seed) > MAX_SEED) errors.push(`The seed must be a whole number from 0 to ${MAX_SEED}.`)
++  if (!isInt(runs) || Number(runs) < MIN_MC_RUNS || Number(runs) > MAX_MC_RUNS)
++    errors.push(`The number of runs must be a whole number from ${MIN_MC_RUNS} to ${MAX_MC_RUNS}.`)
++  if (rows.length === 0) errors.push('Add at least one parameter.')
++  if (rows.length > MAX_PARAMS) errors.push(`Use at most ${MAX_PARAMS} parameters.`)
++  rows.forEach((r, i) => {
++    const who = `Parameter ${i + 1}`
++    if (r.targetId === null) return void errors.push(`${who}: choose what to vary.`)
++    const key = `${r.kind}:${r.targetId}`
++    if (seen.has(key)) return void errors.push(`${who}: the same parameter is listed twice.`)
++    seen.add(key)
++    const low = r.low.trim() === '' ? NaN : Number(r.low)
++    const high = r.high.trim() === '' ? NaN : Number(r.high)
++    const mode = r.mode.trim() === '' ? NaN : Number(r.mode)
++    if (!Number.isFinite(low) || !Number.isFinite(high)) return void errors.push(`${who}: low and high must be numbers.`)
++    if (!(low < high)) return void errors.push(`${who}: low must be below high.`)
++    const dist: Distribution = { type: r.type, low, high }
++    if (r.type === 'triangular') {
++      if (!Number.isFinite(mode)) return void errors.push(`${who}: the most likely value (mode) must be a number.`)
++      if (mode < low || mode > high) return void errors.push(`${who}: the mode must lie between low and high.`)
++      dist.mode = mode
++    }
++    const bad = [low, high, ...(r.type === 'triangular' ? [mode] : [])].map((v) => checkValue(r.kind, v)).find((m) => m !== null)
++    if (bad) return void errors.push(`${who}: ${bad}.`)
++    parameters.push({ kind: r.kind, target_id: r.targetId, distribution: dist })
++  })
++  return { body: errors.length ? null : { seed: Number(seed), runs: Number(runs), parameters }, errors }
++}
++
++// ---------- charts and tables ----------
++export interface MetricOption { key: string; label: string }
++
++export function metricOptions(unservedKeys: string[]): MetricOption[] {
++  return [
++    { key: 'impact_score', label: 'Impact score (index)' },
++    { key: 'affected_nodes', label: 'Affected nodes' },
++    { key: 'failed_nodes', label: 'Failed nodes' },
++    { key: 'degraded_nodes', label: 'Degraded nodes' },
++    { key: 'impact_hours', label: 'Impact-hours' },
++    { key: 'recovered_at', label: 'Recovery time (h)' },
++    ...unservedKeys.map((k) => ({ key: `unserved:${k}`, label: `Unserved ${k}` })),
++  ]
++}
++
++/** Duration does not change the peak score, so impact-hours is the informative default for it. */
++export function defaultMetric(kind: ParamKind): string {
++  return kind === 'event_duration' ? 'impact_hours' : 'impact_score'
++}
++
++export function metricValue(m: RunMetrics, key: string): number | null {
++  if (key.startsWith('unserved:')) return m.unserved[key.slice('unserved:'.length)] ?? 0
++  if (key === 'recovered_at') return m.recovered_at
++  const v = (m as unknown as Record<string, unknown>)[key]
++  return typeof v === 'number' ? v : null
++}
++
++export function chartSeries(p: SweepParamResult, metric: string): { x: number; y: number | null }[] {
++  return p.points.map((pt) => ({ x: pt.value, y: metricValue(pt.metrics, metric) }))
++}
++
++export function unservedKeys(p: SweepParamResult): string[] {
++  return [...new Set(p.points.flatMap((pt) => Object.keys(pt.metrics.unserved)))].sort()
++}
++
++export function histogramRows(h: { edges: number[]; counts: number[] }): { label: string; count: number }[] {
++  if (h.counts.length === 1) {
++    const [lo, hi] = h.edges
++    return [{ label: lo === hi ? num3(lo) : `${num3(lo)}–${num3(hi)}`, count: h.counts[0] }]
++  }
++  return h.counts.map((count, i) => ({ label: `${num3(h.edges[i])}–${num3(h.edges[i + 1])}`, count }))
++}
++
++export interface LevelChange { id: number; name: string; before: number; after: number; delta: number }
++
++/** Nodes whose service level at a tested value differs from the current scenario's level. */
++export function levelChanges(
++  levels: Record<string, number>, current: Record<string, number>, nodes: Analysis['nodes'],
++): LevelChange[] {
++  return nodes
++    .map((n) => ({ id: n.id, name: n.name, before: current[String(n.id)] ?? 0, after: levels[String(n.id)] ?? 0 }))
++    .map((r) => ({ ...r, delta: r.after - r.before }))
++    .filter((r) => Math.abs(r.delta) > 5e-4)
++    .sort((a, b) => a.delta - b.delta || a.name.localeCompare(b.name))
++}
++
++export const TREND_TEXT: Record<Trend, string> = {
++  flat: 'no change in the impact score',
++  increasing: 'impact score rises as the value rises',
++  decreasing: 'impact score falls as the value rises',
++  'non-monotone': 'impact score does not move in one direction',
++}
++
++export function signed(x: number): string {
++  const s = num3(x)
++  return x > 0 ? `+${s}` : s
++}
+diff --git a/frontend/src/sensitivity/views.test.tsx b/frontend/src/sensitivity/views.test.tsx
+new file mode 100644
+index 0000000..ef04ebd
+--- /dev/null
++++ b/frontend/src/sensitivity/views.test.tsx
+@@ -0,0 +1,98 @@
++import { renderToStaticMarkup } from 'react-dom/server'
++import { describe, expect, it } from 'vitest'
++import type { Analysis, AnalysisSummary, MonteCarloResult, ParamCatalog, SweepResult } from '../types'
++import catalogJson from './fixtures/catalog.json'
++import listJson from './fixtures/list.json'
++import mcJson from './fixtures/montecarlo.json'
++import sweepJson from './fixtures/sweep.json'
++import McBuilder from './McBuilder'
++import McView from './McView'
++import SweepBuilder from './SweepBuilder'
++import SweepView from './SweepView'
++
++// Real responses captured from the running backend (NEXUS Campus, "Primary electricity supply failure").
++const catalog = catalogJson as unknown as ParamCatalog
++const sweep = sweepJson as unknown as Analysis
++const mc = mcJson as unknown as Analysis
++const list = listJson as unknown as AnalysisSummary[]
++
++const has = (obj: object, keys: string[]) => keys.forEach((k) => expect(obj, `missing "${k}"`).toHaveProperty(k))
++
++describe('API responses match the TypeScript types', () => {
++  it('parameter catalog', () => {
++    has(catalog, ['nodes', 'edges', 'events', 'kinds'])
++    has(catalog.nodes[0], ['id', 'name', 'category', 'capacity', 'unit', 'has_demand'])
++    has(catalog.edges[0], ['id', 'label', 'relationship_type', 'strength'])
++    has(catalog.events[0], ['id', 'label', 'event_type', 'duration', 'can_vary_duration', 'pct', 'can_vary_pct'])
++    has(catalog.kinds[0], ['kind', 'label', 'target', 'hint'])
++  })
++
++  it('analysis envelope', () => {
++    for (const a of [sweep, mc]) {
++      has(a, ['id', 'scenario_id', 'scenario_name', 'scenario_version', 'kind', 'status', 'model_version',
++        'error_summary', 'created_at', 'completed_at', 'config', 'result', 'environment', 'scenario', 'nodes'])
++      has(a.environment, ['id', 'name', 'model_version', 'is_demo'])
++      has(a.scenario, ['id', 'name', 'version', 'description', 'assumptions'])
++      has(a.nodes[0], ['id', 'name', 'category'])
++    }
++    has(list[0], ['id', 'kind', 'status', 'scenario_name', 'headline', 'created_at'])
++  })
++
++  it('sweep result', () => {
++    const r = sweep.result as SweepResult
++    has(r, ['kind', 'runs', 'baseline', 'parameters', 'ranking', 'notes', 'warnings'])
++    has(r.baseline.metrics, ['impact_score', 'affected_nodes', 'failed_nodes', 'degraded_nodes', 'impact_hours',
++      'recovered_at', 'peak_time', 'unserved', 'baseline_unserved'])
++    has(r.parameters[0], ['kind', 'target_id', 'label', 'unit', 'baseline_value', 'points', 'summary'])
++    has(r.parameters[0].points[0], ['value', 'metrics', 'node_levels'])
++    has(r.parameters[0].summary, ['score_min', 'score_max', 'score_range', 'affected_range', 'trend', 'largest_step'])
++    has(r.ranking[0], ['label', 'kind', 'target_id', 'score_range', 'affected_range', 'trend'])
++  })
++
++  it('Monte Carlo result', () => {
++    const r = mc.result as MonteCarloResult
++    has(r, ['kind', 'seed', 'runs', 'distributions', 'baseline', 'stats', 'histogram', 'correlations', 'nodes',
++      'samples', 'notes', 'warnings'])
++    has(r.distributions[0], ['kind', 'target_id', 'label', 'unit', 'baseline_value', 'distribution'])
++    has(r.stats, ['impact_score', 'affected_nodes', 'failed_nodes', 'degraded_nodes', 'impact_hours', 'unserved', 'restored'])
++    has(r.stats.impact_score, ['n', 'mean', 'std', 'min', 'p5', 'p25', 'p50', 'p75', 'p95', 'max'])
++    has(r.histogram, ['edges', 'counts'])
++    has(r.correlations[0], ['label', 'pearson'])
++    has(r.nodes[0], ['node_id', 'name', 'share_affected', 'share_failed', 'mean_level'])
++    has(r.samples[0], ['run', 'values', 'impact_score'])
++  })
++})
++
++describe('views render real analysis data', () => {
++  it('sweep view shows every parameter, the ranking, the threshold callout and the cautions', () => {
++    const html = renderToStaticMarkup(<SweepView result={sweep.result as SweepResult} nodes={sweep.nodes} />)
++    expect(html).toContain('Capacity of &#x27;Backup Diesel Generator&#x27;')
++    expect(html).toContain('Duration of')
++    expect(html).toContain('Which tested range moves the score most?')
++    expect(html).toContain('Largest change in impact score')
++    expect(html).toContain('Duration does not change the peak impact score')
++    expect(html).toContain('not a ranking of real-world importance')
++    expect(html).toContain('(current)')
++    expect(html).toContain('0.455')                        // the unchanged scenario's impact score
++  })
++
++  it('Monte Carlo view labels inputs as assumptions and uses "share of sampled runs"', () => {
++    const html = renderToStaticMarkup(<McView result={mc.result as MonteCarloResult} nodes={mc.nodes} />)
++    expect(html).toContain('assumptions chosen by the user')
++    expect(html).toContain('seed 42')
++    expect(html).toContain('share of sampled runs')
++    expect(html).toContain('Distribution of the impact score')
++    expect(html).toContain('Pearson correlation')
++    expect(html).toContain('triangular')
++  })
++
++  it('builders start with a valid default request', () => {
++    const s = renderToStaticMarkup(<SweepBuilder catalog={catalog} busy={false} onRun={() => undefined} />)
++    expect(s).toContain('Run sweep')
++    expect(s).toContain('6 engine runs')
++    expect(s).not.toContain('Add at least one parameter')
++    const m = renderToStaticMarkup(<McBuilder catalog={catalog} busy={false} onRun={() => undefined} />)
++    expect(m).toContain('assumptions you choose')
++    expect(m).toContain('Run Monte Carlo')
++  })
++})
+diff --git a/frontend/src/types.ts b/frontend/src/types.ts
+index f695986..edcae4c 100644
+--- a/frontend/src/types.ts
++++ b/frontend/src/types.ts
+@@ -402,4 +402,168 @@ export interface ComparisonSummary {
+   simulation_ids: number[]
+   labels: string[]
+   available: boolean
+-}
+\ No newline at end of file
++}
++
++// ---------- sensitivity and uncertainty analysis (Phase 7) ----------
++export type ParamKind = 'capacity' | 'demand_pct' | 'strength' | 'event_duration' | 'event_pct'
++
++export interface ParamCatalog {
++  nodes: { id: number; name: string; category: Category; capacity: number; unit: string; has_demand: boolean }[]
++  edges: { id: number; label: string; relationship_type: string; strength: number }[]
++  events: {
++    id: number
++    label: string
++    event_type: string
++    duration: number | null
++    can_vary_duration: boolean
++    pct: number | null
++    can_vary_pct: boolean
++  }[]
++  kinds: { kind: ParamKind; label: string; target: 'node' | 'edge' | 'event'; hint: string }[]
++}
++
++export interface RunMetrics {
++  impact_score: number
++  affected_nodes: number
++  failed_nodes: number
++  degraded_nodes: number
++  impact_hours: number
++  recovered_at: number | null
++  peak_time: number
++  unserved: Record<string, number>
++  baseline_unserved: Record<string, number>
++}
++
++export type Trend = 'flat' | 'increasing' | 'decreasing' | 'non-monotone'
++
++export interface SweepPoint {
++  value: number
++  metrics: RunMetrics
++  node_levels: Record<string, number>
++}
++
++export interface SweepParamResult {
++  kind: ParamKind
++  target_id: number
++  label: string
++  unit: string
++  baseline_value: number | null
++  points: SweepPoint[]
++  summary: {
++    score_min: number
++    score_max: number
++    score_range: number
++    affected_range: number
++    trend: Trend
++    largest_step: { between: [number, number]; score_change: number } | null
++  }
++}
++
++export interface AnalysisBaseline {
++  metrics: RunMetrics
++  node_levels: Record<string, number>
++}
++
++export interface SweepResult {
++  kind: 'sweep'
++  runs: number
++  baseline: AnalysisBaseline
++  parameters: SweepParamResult[]
++  ranking: { label: string; kind: ParamKind; target_id: number; score_range: number; affected_range: number; trend: Trend }[]
++  notes: string[]
++  warnings: SimWarning[]
++}
++
++export interface Stats {
++  n: number
++  mean: number
++  std: number
++  min: number
++  p5: number
++  p25: number
++  p50: number
++  p75: number
++  p95: number
++  max: number
++}
++
++export interface Distribution {
++  type: 'uniform' | 'triangular'
++  low: number
++  high: number
++  mode?: number
++}
++
++export interface MonteCarloResult {
++  kind: 'monte_carlo'
++  seed: number
++  runs: number
++  distributions: {
++    kind: ParamKind
++    target_id: number
++    label: string
++    unit: string
++    baseline_value: number | null
++    distribution: Distribution
++  }[]
++  baseline: AnalysisBaseline
++  stats: {
++    impact_score: Stats
++    affected_nodes: Stats
++    failed_nodes: Stats
++    degraded_nodes: Stats
++    impact_hours: Stats
++    unserved: Record<string, Stats>
++    restored: { share: number; stats: Stats | null }
++  }
++  histogram: { edges: number[]; counts: number[] }
++  correlations: { label: string; pearson: number | null }[]
++  nodes: { node_id: number; name: string; share_affected: number; share_failed: number; mean_level: number }[]
++  samples: { run: number; values: number[]; impact_score: number }[]
++  notes: string[]
++  warnings: SimWarning[]
++}
++
++export interface AnalysisHead {
++  id: number
++  scenario_id: number
++  scenario_name: string | null
++  scenario_version: number
++  kind: 'sweep' | 'monte_carlo'
++  status: 'completed' | 'failed'
++  model_version: string
++  error_summary: string | null
++  created_at: string
++  completed_at: string | null
++}
++
++export interface AnalysisSummary extends AnalysisHead {
++  headline: {
++    parameters: number
++    runs: number
++    top_parameter?: string | null
++    top_score_range?: number | null
++    seed?: number
++    score_mean?: number
++    score_p5?: number
++    score_p95?: number
++  } | null
++}
++
++export interface Analysis extends AnalysisHead {
++  config: Record<string, unknown>
++  result: SweepResult | MonteCarloResult | null
++  environment: { id: number; name: string; model_version: string; is_demo: boolean }
++  scenario: { id: number; name: string; version: number; description: string; assumptions: string[] }
++  nodes: { id: number; name: string; category: Category }[]
++}
++
++export interface SweepBody {
++  parameters: { kind: ParamKind; target_id: number; values: number[] }[]
++}
++
++export interface MonteCarloBody {
++  seed: number
++  runs: number
++  parameters: { kind: ParamKind; target_id: number; distribution: Distribution }[]
++}

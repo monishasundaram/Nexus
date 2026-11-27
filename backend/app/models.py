@@ -136,3 +136,21 @@ class Comparison(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     simulation_ids: Mapped[list] = mapped_column(JSON)  # ordered; the first is the reference
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+class Analysis(Base):
+    """A sensitivity sweep or Monte Carlo run, tied to one scenario version and a frozen copy of its effective graph."""
+    __tablename__ = "analyses"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    scenario_id: Mapped[int] = mapped_column(ForeignKey("scenarios.id", ondelete="CASCADE"), index=True)
+    scenario_version: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(20))  # sweep | monte_carlo
+    status: Mapped[str] = mapped_column(String(20))  # completed | failed
+    config: Mapped[dict] = mapped_column(JSON)
+    snapshot: Mapped[dict] = mapped_column(JSON)
+    result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    model_version: Mapped[str] = mapped_column(String(20))
+    error_summary: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (CheckConstraint("kind IN ('sweep','monte_carlo')", name="ck_analysis_kind"),
+                      CheckConstraint("status IN ('completed','failed')", name="ck_analysis_status"))

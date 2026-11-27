@@ -288,3 +288,36 @@ class ModificationsIn(BaseModel):
 # ---------- comparisons ----------
 class ComparisonIn(BaseModel):
     simulation_ids: list[int] = Field(min_length=2, max_length=6)
+
+# ---------- sensitivity and uncertainty analysis ----------
+ParamKind = Literal["capacity", "demand_pct", "strength", "event_duration", "event_pct"]
+Number = Annotated[float, Field(allow_inf_nan=False)]
+
+
+class SweepParam(BaseModel):
+    kind: ParamKind
+    target_id: int
+    values: list[Number] = Field(min_length=2, max_length=25)
+
+
+class SweepIn(BaseModel):
+    parameters: list[SweepParam] = Field(min_length=1, max_length=5)
+
+
+class DistributionIn(BaseModel):
+    type: Literal["uniform", "triangular"]
+    low: Number
+    high: Number
+    mode: Number | None = None
+
+
+class MonteCarloParam(BaseModel):
+    kind: ParamKind
+    target_id: int
+    distribution: DistributionIn
+
+
+class MonteCarloIn(BaseModel):
+    seed: int = Field(ge=0, le=2_147_483_647)
+    runs: int = Field(ge=10, le=500)
+    parameters: list[MonteCarloParam] = Field(min_length=1, max_length=5)

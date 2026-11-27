@@ -1,0 +1,517 @@
+{
+ "nodes": [
+  {
+   "id": 1,
+   "name": "Primary Grid Supply",
+   "category": "electricity",
+   "capacity": 1000.0,
+   "unit": "kW",
+   "has_demand": false
+  },
+  {
+   "id": 2,
+   "name": "Backup Diesel Generator",
+   "category": "electricity",
+   "capacity": 400.0,
+   "unit": "kW",
+   "has_demand": false
+  },
+  {
+   "id": 3,
+   "name": "Main Substation",
+   "category": "electricity",
+   "capacity": 1000.0,
+   "unit": "kW",
+   "has_demand": false
+  },
+  {
+   "id": 4,
+   "name": "Municipal Water Supply",
+   "category": "water",
+   "capacity": 500.0,
+   "unit": "kL/day",
+   "has_demand": false
+  },
+  {
+   "id": 5,
+   "name": "Water Pump House",
+   "category": "water",
+   "capacity": 500.0,
+   "unit": "kL/day",
+   "has_demand": true
+  },
+  {
+   "id": 6,
+   "name": "Overhead Water Tank",
+   "category": "water",
+   "capacity": 400.0,
+   "unit": "kL/day",
+   "has_demand": false
+  },
+  {
+   "id": 7,
+   "name": "Drainage Network",
+   "category": "drainage",
+   "capacity": 300.0,
+   "unit": "kL/day",
+   "has_demand": true
+  },
+  {
+   "id": 8,
+   "name": "Campus Network Hub",
+   "category": "communication",
+   "capacity": 10.0,
+   "unit": "Gbps",
+   "has_demand": true
+  },
+  {
+   "id": 9,
+   "name": "Main Gate Road",
+   "category": "road",
+   "capacity": 600.0,
+   "unit": "veh/h",
+   "has_demand": false
+  },
+  {
+   "id": 10,
+   "name": "Central Avenue",
+   "category": "road",
+   "capacity": 600.0,
+   "unit": "veh/h",
+   "has_demand": false
+  },
+  {
+   "id": 11,
+   "name": "North Service Road",
+   "category": "road",
+   "capacity": 300.0,
+   "unit": "veh/h",
+   "has_demand": false
+  },
+  {
+   "id": 12,
+   "name": "East Ring Road",
+   "category": "road",
+   "capacity": 300.0,
+   "unit": "veh/h",
+   "has_demand": false
+  },
+  {
+   "id": 13,
+   "name": "Campus Shuttle Route",
+   "category": "transport",
+   "capacity": 200.0,
+   "unit": "passengers/h",
+   "has_demand": false
+  },
+  {
+   "id": 14,
+   "name": "Administration Building",
+   "category": "building",
+   "capacity": 0.0,
+   "unit": "kW",
+   "has_demand": true
+  },
+  {
+   "id": 15,
+   "name": "Central Library",
+   "category": "building",
+   "capacity": 0.0,
+   "unit": "kW",
+   "has_demand": true
+  },
+  {
+   "id": 16,
+   "name": "Science Block",
+   "category": "building",
+   "capacity": 0.0,
+   "unit": "kW",
+   "has_demand": true
+  },
+  {
+   "id": 17,
+   "name": "Engineering Block",
+   "category": "building",
+   "capacity": 0.0,
+   "unit": "kW",
+   "has_demand": true
+  },
+  {
+   "id": 18,
+   "name": "Lecture Hall Complex",
+   "category": "building",
+   "capacity": 0.0,
+   "unit": "kW",
+   "has_demand": true
+  },
+  {
+   "id": 19,
+   "name": "Hostel Block A",
+   "category": "building",
+   "capacity": 0.0,
+   "unit": "kW",
+   "has_demand": true
+  },
+  {
+   "id": 20,
+   "name": "Cafeteria",
+   "category": "building",
+   "capacity": 0.0,
+   "unit": "kW",
+   "has_demand": true
+  },
+  {
+   "id": 21,
+   "name": "Health Center",
+   "category": "building",
+   "capacity": 0.0,
+   "unit": "kW",
+   "has_demand": true
+  }
+ ],
+ "edges": [
+  {
+   "id": 1,
+   "label": "Primary Grid Supply -> Main Substation",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 2,
+   "label": "Backup Diesel Generator -> Main Substation",
+   "relationship_type": "backup",
+   "strength": 0.8
+  },
+  {
+   "id": 3,
+   "label": "Municipal Water Supply -> Water Pump House",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 4,
+   "label": "Water Pump House -> Overhead Water Tank",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 5,
+   "label": "Main Gate Road -> Central Avenue",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 6,
+   "label": "Main Gate Road -> North Service Road",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 7,
+   "label": "Main Gate Road -> East Ring Road",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 8,
+   "label": "Central Avenue -> Campus Shuttle Route",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 9,
+   "label": "East Ring Road -> Campus Shuttle Route",
+   "relationship_type": "backup",
+   "strength": 0.7
+  },
+  {
+   "id": 10,
+   "label": "Main Substation -> Water Pump House",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 11,
+   "label": "Main Substation -> Campus Network Hub",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 12,
+   "label": "Main Substation -> Drainage Network",
+   "relationship_type": "partial",
+   "strength": 0.5
+  },
+  {
+   "id": 13,
+   "label": "Main Substation -> Administration Building",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 14,
+   "label": "Overhead Water Tank -> Administration Building",
+   "relationship_type": "partial",
+   "strength": 0.4
+  },
+  {
+   "id": 15,
+   "label": "Main Substation -> Central Library",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 16,
+   "label": "Overhead Water Tank -> Central Library",
+   "relationship_type": "partial",
+   "strength": 0.4
+  },
+  {
+   "id": 17,
+   "label": "Main Substation -> Science Block",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 18,
+   "label": "Overhead Water Tank -> Science Block",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 19,
+   "label": "Main Substation -> Engineering Block",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 20,
+   "label": "Overhead Water Tank -> Engineering Block",
+   "relationship_type": "partial",
+   "strength": 0.4
+  },
+  {
+   "id": 21,
+   "label": "Main Substation -> Lecture Hall Complex",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 22,
+   "label": "Overhead Water Tank -> Lecture Hall Complex",
+   "relationship_type": "partial",
+   "strength": 0.4
+  },
+  {
+   "id": 23,
+   "label": "Main Substation -> Hostel Block A",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 24,
+   "label": "Overhead Water Tank -> Hostel Block A",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 25,
+   "label": "Main Substation -> Cafeteria",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 26,
+   "label": "Overhead Water Tank -> Cafeteria",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 27,
+   "label": "Main Substation -> Health Center",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 28,
+   "label": "Overhead Water Tank -> Health Center",
+   "relationship_type": "required",
+   "strength": 1.0
+  },
+  {
+   "id": 29,
+   "label": "Drainage Network -> Hostel Block A",
+   "relationship_type": "partial",
+   "strength": 0.5
+  },
+  {
+   "id": 30,
+   "label": "Drainage Network -> Cafeteria",
+   "relationship_type": "partial",
+   "strength": 0.5
+  },
+  {
+   "id": 31,
+   "label": "Drainage Network -> Science Block",
+   "relationship_type": "partial",
+   "strength": 0.4
+  },
+  {
+   "id": 32,
+   "label": "Drainage Network -> Health Center",
+   "relationship_type": "partial",
+   "strength": 0.5
+  },
+  {
+   "id": 33,
+   "label": "Campus Network Hub -> Administration Building",
+   "relationship_type": "partial",
+   "strength": 0.6
+  },
+  {
+   "id": 34,
+   "label": "Campus Network Hub -> Central Library",
+   "relationship_type": "partial",
+   "strength": 0.5
+  },
+  {
+   "id": 35,
+   "label": "Campus Network Hub -> Engineering Block",
+   "relationship_type": "partial",
+   "strength": 0.5
+  },
+  {
+   "id": 36,
+   "label": "Campus Network Hub -> Science Block",
+   "relationship_type": "partial",
+   "strength": 0.4
+  },
+  {
+   "id": 37,
+   "label": "Campus Network Hub -> Lecture Hall Complex",
+   "relationship_type": "partial",
+   "strength": 0.4
+  },
+  {
+   "id": 38,
+   "label": "Campus Network Hub -> Health Center",
+   "relationship_type": "partial",
+   "strength": 0.4
+  },
+  {
+   "id": 39,
+   "label": "Central Avenue -> Administration Building",
+   "relationship_type": "partial",
+   "strength": 0.5
+  },
+  {
+   "id": 40,
+   "label": "Central Avenue -> Central Library",
+   "relationship_type": "partial",
+   "strength": 0.5
+  },
+  {
+   "id": 41,
+   "label": "Central Avenue -> Science Block",
+   "relationship_type": "partial",
+   "strength": 0.5
+  },
+  {
+   "id": 42,
+   "label": "Central Avenue -> Engineering Block",
+   "relationship_type": "partial",
+   "strength": 0.5
+  },
+  {
+   "id": 43,
+   "label": "Central Avenue -> Lecture Hall Complex",
+   "relationship_type": "partial",
+   "strength": 0.6
+  },
+  {
+   "id": 44,
+   "label": "Central Avenue -> Cafeteria",
+   "relationship_type": "partial",
+   "strength": 0.4
+  },
+  {
+   "id": 45,
+   "label": "North Service Road -> Hostel Block A",
+   "relationship_type": "partial",
+   "strength": 0.6
+  },
+  {
+   "id": 46,
+   "label": "North Service Road -> Cafeteria",
+   "relationship_type": "partial",
+   "strength": 0.4
+  },
+  {
+   "id": 47,
+   "label": "North Service Road -> Health Center",
+   "relationship_type": "partial",
+   "strength": 0.6
+  },
+  {
+   "id": 48,
+   "label": "Campus Shuttle Route -> Hostel Block A",
+   "relationship_type": "partial",
+   "strength": 0.4
+  },
+  {
+   "id": 49,
+   "label": "Campus Shuttle Route -> Engineering Block",
+   "relationship_type": "partial",
+   "strength": 0.3
+  },
+  {
+   "id": 50,
+   "label": "Campus Shuttle Route -> Lecture Hall Complex",
+   "relationship_type": "partial",
+   "strength": 0.3
+  }
+ ],
+ "events": [
+  {
+   "id": 1,
+   "label": "Infrastructure failure on 'Primary Grid Supply' (t=0h)",
+   "event_type": "failure",
+   "duration": null,
+   "can_vary_duration": true,
+   "pct": null,
+   "can_vary_pct": false
+  }
+ ],
+ "kinds": [
+  {
+   "kind": "capacity",
+   "label": "Node capacity",
+   "target": "node",
+   "hint": "Absolute capacity, in the node's own unit."
+  },
+  {
+   "kind": "demand_pct",
+   "label": "Node demand (% of nominal)",
+   "target": "node",
+   "hint": "100 = the declared demand."
+  },
+  {
+   "kind": "strength",
+   "label": "Dependency strength",
+   "target": "edge",
+   "hint": "A number from 0 to 1."
+  },
+  {
+   "kind": "event_duration",
+   "label": "Event duration (hours)",
+   "target": "event",
+   "hint": "How long the disruption lasts."
+  },
+  {
+   "kind": "event_pct",
+   "label": "Event percentage",
+   "target": "event",
+   "hint": "The reduction or shortage percentage, above 0 and at most 100."
+  }
+ ]
+}

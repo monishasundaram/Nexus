@@ -11,3 +11,8 @@ MAX_EDGES = 2000
 MAX_EVENTS = 50        # events per scenario
 MAX_TIME = 10_000.0    # largest allowed start time or duration (hours)
 MAX_MODIFICATIONS = 30  # intervention modifications per scenario
+
+# Sensitivity / uncertainty analysis limits
+MAX_SWEEP_RUNS = 100     # engine runs per sweep, including the baseline run
+MAX_MC_RUNS = 500        # Monte Carlo runs
+MAX_ANALYSIS_SECONDS = 20.0  # wall-clock budget of one analysis
