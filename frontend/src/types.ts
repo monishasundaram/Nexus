@@ -567,3 +567,125 @@ export interface MonteCarloBody {
   runs: number
   parameters: { kind: ParamKind; target_id: number; distribution: Distribution }[]
 }
+
+
+// ---------- reports and explanations (Phase 8) ----------
+export type ReportFormat = 'json' | 'csv' | 'pdf'
+
+export interface ReportRecord {
+  id: number
+  simulation_id: number
+  format: ReportFormat
+  created_at: string
+  size_bytes: number | null
+  available: boolean
+  download_url: string
+}
+
+export interface ExplainParagraph {
+  text: string
+  refs: string[]
+}
+
+export interface ExplainFact {
+  ref: string
+  topic: string
+  text: string
+}
+
+export type ExplainKind =
+  | 'summary' | 'node' | 'chains' | 'limitations' | 'sensitivity' | 'suggestions' | 'compare' | 'question'
+
+export interface ExplainRecord {
+  id: number
+  simulation_id: number
+  question: string
+  kind: ExplainKind | null
+  mode: 'deterministic' | 'ai'
+  paragraphs: ExplainParagraph[]
+  notes: string[]
+  facts: ExplainFact[]
+  created_at: string
+}
+
+export interface ExplainBody {
+  kind: ExplainKind
+  node_id?: number
+  comparison_id?: number
+  question?: string
+  use_ai?: boolean
+}
+
+export interface ExplainStatus {
+  enabled: boolean
+  model: string
+}
+
+export interface ReportDoc {
+  report_version: number
+  generated_at: string
+  title: string
+  disclaimer: string
+  provenance: { kind: string; text: string }[]
+  identifiers: {
+    simulation_id: number
+    scenario_id: number
+    scenario_name: string
+    scenario_version: number
+    scenario_description: string
+    environment_id: number
+    environment_name: string
+    is_demo_environment: boolean
+    model_version: string
+    simulation_started_at: string
+    evaluated_at: string
+    base_hash: string | null
+  }
+  baseline: {
+    description: string
+    nodes_by_category: Record<string, number>
+    edges_by_type: Record<string, number>
+    non_operational_nodes: { name: string; state: string }[]
+  }
+  events: { label: string; type: string; start_time: number; duration: number | null; params: Record<string, number> }[]
+  modifications: string[]
+  scenario_assumptions: string[]
+  summary: {
+    impact_score: number
+    peak_time: number
+    final_time: number
+    final_score: number
+    recovered_at: number | null
+    impact_hours: number
+    total_nodes: number
+    affected_nodes: number
+    direct_nodes: number
+    indirect_nodes: number
+    failed_nodes: number
+    degraded_nodes: number
+    improved_nodes: number
+    affected_categories: string[]
+    score_by_category: Record<string, number>
+  }
+  unserved: Record<string, { baseline: number; scenario: number }>
+  node_results: NodeResult[]
+  affected_nodes: NodeResult[]
+  traces: Trace[]
+  capacity: CapacityRow[]
+  timeline: TimelineStep[]
+  explanation: { kind: string; title: string; mode: string; paragraphs: ExplainParagraph[]; facts: ExplainFact[] }
+  comparisons: {
+    id: number
+    reference_id: number
+    simulations: { id: number; label: string }[]
+    metrics: { label: string; values: number[] }[]
+    explanations: { headline: string; details: string[] }[]
+    warnings: string[]
+  }[]
+  sensitivity: { id: number; kind: 'sweep' | 'monte_carlo'; created_at: string; notes: string[] }[]
+  warnings: SimWarning[]
+  assumptions: string[]
+  limitations: string[]
+  formula: string
+  methodology: string[]
+}

@@ -321,3 +321,16 @@ class MonteCarloIn(BaseModel):
     seed: int = Field(ge=0, le=2_147_483_647)
     runs: int = Field(ge=10, le=500)
     parameters: list[MonteCarloParam] = Field(min_length=1, max_length=5)
+
+
+# ---------- reports and explanations (Phase 8) ----------
+class ReportIn(BaseModel):
+    format: Literal["json", "csv", "pdf"]
+
+
+class ExplainIn(BaseModel):
+    kind: Literal["summary", "node", "chains", "limitations", "sensitivity", "suggestions", "compare", "question"]
+    node_id: int | None = None
+    comparison_id: int | None = None
+    question: str | None = Field(default=None, max_length=500)
+    use_ai: bool = False

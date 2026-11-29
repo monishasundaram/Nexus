@@ -8,16 +8,12 @@ import EnvironmentEditor from './pages/EnvironmentEditor'
 import Environments from './pages/Environments'
 import Explorer from './pages/Explorer'
 import Interventions from './pages/Interventions'
-import Placeholder from './pages/Placeholder'
+import Reports from './pages/Reports'
 import Results from './pages/Results'
 import ScenarioEditor from './pages/ScenarioEditor'
 import Scenarios from './pages/Scenarios'
 import Sensitivity from './pages/Sensitivity'
 import SimulationResult from './pages/SimulationResult'
-
-const pages: [string, string, number][] = [
-  ['reports', 'Reports', 8],
-]
 
 export default function App() {
   return (
@@ -36,9 +32,7 @@ export default function App() {
         <Route path="interventions" element={<Interventions />} />
         <Route path="sensitivity" element={<Sensitivity />} />
         <Route path="sensitivity/:analysisId" element={<AnalysisView />} />
-        {pages.map(([path, title, phase]) => (
-          <Route key={path} path={path} element={<Placeholder title={title} phase={phase} />} />
-        ))}
+        <Route path="reports" element={<Reports />} />
       </Route>
     </Routes>
   )

@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from .api import analyses, comparisons, dashboard, environments, graph, health, scenarios, simulations
+from .api import (analyses, comparisons, dashboard, environments, explanations, graph, health, reports, scenarios,
+                  simulations)
 
 app = FastAPI(title="NEXUS API", version="0.1.0")
 
@@ -18,6 +19,8 @@ app.include_router(scenarios.router, prefix="/api", tags=["scenarios"])
 app.include_router(simulations.router, prefix="/api", tags=["simulations"])
 app.include_router(comparisons.router, prefix="/api", tags=["comparisons"])
 app.include_router(analyses.router, prefix="/api", tags=["analyses"])
+app.include_router(reports.router, prefix="/api", tags=["reports"])
+app.include_router(explanations.router, prefix="/api", tags=["explanations"])
 
 @app.get("/", include_in_schema=False)
 def root():

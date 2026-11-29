@@ -6,6 +6,7 @@ import { btn, btnDanger, btnPrimary } from '../components/formStyles'
 import CapacityTab from '../results/CapacityTab'
 import NodePanel, { type SupplierInput } from '../results/NodePanel'
 import NodeTable from '../results/NodeTable'
+import ExplainPanel from '../reports/ExplainPanel'
 import NotesTab from '../results/NotesTab'
 import SummaryCards from '../results/SummaryCards'
 import TimelineTab from '../results/TimelineTab'
@@ -120,6 +121,7 @@ function View({ sim, snap }: { sim: SimulationDetail; snap: Snapshot }) {
       <div className="flex flex-wrap gap-2">
         <button className={btnPrimary} disabled={busy} onClick={runAgain}>Run again</button>
         <Link to={`/scenarios/${sim.scenario_id}`} className={btn}>Open scenario</Link>
+        {sim.status === 'completed' && <Link to={`/reports?sim=${sim.id}`} className={btn}>Report</Link>}
         {confirmDelete ? (
           <>
             <button className={btnDanger} disabled={busy} onClick={remove}>Confirm delete</button>
@@ -203,6 +205,7 @@ function View({ sim, snap }: { sim: SimulationDetail; snap: Snapshot }) {
             {tab === 'capacity' && <CapacityTab rows={result.capacity} />}
             {tab === 'notes' && <NotesTab result={result} modelVersion={sim.model_version} />}
           </div>
+          <ExplainPanel simId={sim.id} nodes={result.node_results} />
         </>
       )}
     </div>

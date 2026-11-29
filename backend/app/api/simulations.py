@@ -11,7 +11,8 @@ from ..engine.modifications import (ModificationError, apply_modifications, desc
                                     fingerprint)
 from ..engine.propagation import SimulationLimitError
 from ..engine.simulate import SimulationInputError, run_simulation
-from ..models import Edge, Environment, Node, ScenarioEvent, Simulation, SimulationResult, utcnow
+from ..models import Edge, Environment, Node, Report, ScenarioEvent, Simulation, SimulationResult, utcnow
+from ..reports import storage as report_storage
 from .common import commit
 from .scenarios import get_scenario_or_404
 
@@ -177,5 +178,9 @@ def get_snapshot(sim_id: int, db: Session = Depends(get_db)):
 
 @router.delete("/simulations/{sim_id}", status_code=204)
 def delete_simulation(sim_id: int, db: Session = Depends(get_db)):
-    db.delete(get_simulation_or_404(db, sim_id))  # the database cascades to the result
+    sim = get_simulation_or_404(db, sim_id)
+    refs = [r.storage_ref for r in db.scalars(select(Report).where(Report.simulation_id == sim.id))]
+    db.delete(sim)  # the database cascades to the result, reports and explanations
     commit(db)
+    for ref in refs:
+        report_storage.remove(ref)  # the rows are gone, so remove their files too
