@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Comparison, NodeDiffRow, Snapshot } from '../types'
 import { buildDiffGraph, DIFF_COLORS, EDGE, statusOf } from './diffGraph'
-import { chartRows, deltaTone, fmtLevel, fmtMetric, shortLabel } from './format'
+import { chartRows, deltaTone, fmtLevel, fmtMetric, seriesTextColor, shortLabel } from './format'
 
 const comparison = {
   simulations: [{ id: 3, scenario_version: 1 }, { id: 7, scenario_version: 2 }],
@@ -30,7 +30,7 @@ describe('format helpers', () => {
     expect(fmtLevel(0.405)).toBe('41%')
     expect(fmtLevel(null)).toBe('—')
     expect(deltaTone(0.3)).toBe('text-ok')
-    expect(deltaTone(-0.3)).toBe('text-danger')
+    expect(deltaTone(-0.3)).toBe('text-red-400')
     expect(deltaTone(0)).toBe('text-slate-300')
   })
 })
@@ -76,5 +76,15 @@ describe('buildDiffGraph', () => {
     expect(g.edges.map((e) => e.id)).toEqual(['10', '11'])
     expect(g.edges[1].style?.stroke).toBe(EDGE.added)
     expect(g.edges[0].style?.stroke).toBe(EDGE.base)
+  })
+})
+describe('series text colours', () => {
+  it('have enough contrast on the dark card background for readable text', () => {
+    const lum = (hex: string) => {
+      const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+      return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    }
+    const ratio = (a: string, b: string) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05)
+    for (let i = 0; i < 6; i++) expect(ratio(seriesTextColor(i), '#111827')).toBeGreaterThanOrEqual(4.5)   // WCAG AA for normal text
   })
 })

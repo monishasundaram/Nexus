@@ -39,7 +39,7 @@ export default function RunPanel({ scenarioId, status }: { scenarioId: number; s
       ) : (
         <p className="text-xs text-slate-400">Finalize this version to run it, so every simulation stays tied to an exact scenario version.</p>
       )}
-      {error && <p className="text-xs text-danger">{error}</p>}
+      {error && <p className="text-xs text-red-400">{error}</p>}
       {runs && runs.length > 0 && (
         <div>
           <h3 className="mb-1 text-xs uppercase tracking-wide text-slate-400">Latest runs of this version and others</h3>

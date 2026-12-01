@@ -35,7 +35,7 @@ export default function TimelineTab({ timeline, events, peakTime }: {
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-xl border border-white/10">
+      <div className="overflow-x-auto rounded-xl border border-white/10" tabIndex={0} role="region" aria-label="Scrollable table">
         <table className="w-full min-w-150 text-left text-sm">
           <thead className="bg-surface text-xs uppercase tracking-wide text-slate-400">
             <tr>
@@ -53,7 +53,7 @@ export default function TimelineTab({ timeline, events, peakTime }: {
                 <td className="px-3 py-1.5 text-xs text-slate-300">
                   {s.starting.map((id) => <div key={`s${id}`}>starts: {label(id)}</div>)}
                   {s.ending.map((id) => <div key={`e${id}`}>ends: {label(id)}</div>)}
-                  {s.starting.length === 0 && s.ending.length === 0 && <span className="text-slate-500">initial state</span>}
+                  {s.starting.length === 0 && s.ending.length === 0 && <span className="text-slate-400">initial state</span>}
                 </td>
               </tr>
             ))}

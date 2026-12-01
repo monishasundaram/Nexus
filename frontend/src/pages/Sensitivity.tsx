@@ -129,7 +129,7 @@ export default function Sensitivity() {
                 </Link>{' '}
                 <span className="text-slate-400">· {a.scenario_name} v{a.scenario_version} · {formatDate(a.created_at)}</span>
                 <div className="text-xs text-slate-400">
-                  {a.status === 'failed' ? <span className="text-danger">Failed: {a.error_summary}</span>
+                  {a.status === 'failed' ? <span className="text-red-400">Failed: {a.error_summary}</span>
                     : a.headline && a.kind === 'sweep'
                       ? `${a.headline.parameters} parameter(s), ${a.headline.runs} runs. Widest tested range: ${a.headline.top_parameter ?? '—'}`
                       : a.headline && `${a.headline.parameters} parameter(s), ${a.headline.runs} runs, seed ${a.headline.seed}. Mean impact score ${num3(a.headline.score_mean ?? 0)} (5th–95th percentile ${num3(a.headline.score_p5 ?? 0)}–${num3(a.headline.score_p95 ?? 0)})`}

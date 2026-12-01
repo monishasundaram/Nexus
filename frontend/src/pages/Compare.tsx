@@ -64,7 +64,7 @@ export default function Compare() {
         To compare an intervention against its baseline, use the <Link to="/interventions" className="text-accent underline">Intervention Planner</Link>.
       </p>
 
-      {error && <div className="rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm text-danger">{error}</div>}
+      {error && <div className="rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm text-red-400">{error}</div>}
       {!rows && !error && <p className="text-slate-400">Loading…</p>}
       {rows && rows.length === 0 && (
         <div className="rounded-xl border border-dashed border-white/20 bg-card p-8 text-center">
@@ -79,9 +79,9 @@ export default function Compare() {
             <div className="w-64"><input className={inputClass} placeholder="Search by scenario or environment" value={q} onChange={(e) => setQ(e.target.value)} /></div>
             <button className={btnPrimary} disabled={busy || picked.length < 2 || mixed} onClick={go}>Compare {picked.length || ''} selected</button>
             {picked.length > 0 && <button className={btn} onClick={() => setPicked([])}>Clear</button>}
-            {mixed && <span className="text-xs text-danger">The selection mixes environments. Pick simulations of one environment.</span>}
+            {mixed && <span className="text-xs text-red-400">The selection mixes environments. Pick simulations of one environment.</span>}
           </div>
-          <div className="overflow-x-auto rounded-xl border border-white/10">
+          <div className="overflow-x-auto rounded-xl border border-white/10" tabIndex={0} role="region" aria-label="Scrollable table">
             <table className="w-full min-w-190 text-left text-sm">
               <thead className="bg-surface text-xs uppercase tracking-wide text-slate-400">
                 <tr><th className="px-3 py-2" /><th className="px-3 py-2">#</th><th className="px-3 py-2">Scenario</th><th className="px-3 py-2">Environment</th><th className="px-3 py-2">Run</th><th className="px-3 py-2 text-right">Score</th><th className="px-3 py-2 text-right">Affected</th></tr>
@@ -92,8 +92,8 @@ export default function Compare() {
                   return (
                     <tr key={r.id} className={`cursor-pointer border-t border-white/5 hover:bg-white/5 ${idx >= 0 ? 'bg-accent/10' : ''}`} onClick={() => toggle(r.id)}>
                       <td className="px-3 py-1.5"><input type="checkbox" readOnly checked={idx >= 0} aria-label={`Select simulation ${r.id}`} /></td>
-                      <td className="px-3 py-1.5 text-slate-500">{r.id}</td>
-                      <td className="px-3 py-1.5 font-medium">{r.scenario_name} <span className="text-xs text-slate-500">v{r.scenario_version}</span>
+                      <td className="px-3 py-1.5 text-slate-400">{r.id}</td>
+                      <td className="px-3 py-1.5 font-medium">{r.scenario_name} <span className="text-xs text-slate-400">v{r.scenario_version}</span>
                         {idx === 0 && <span className="ml-2 rounded bg-accent/20 px-1.5 text-xs text-accent">reference</span>}
                         {idx > 0 && <span className="ml-2 rounded bg-white/10 px-1.5 text-xs">#{idx + 1}</span>}</td>
                       <td className="px-3 py-1.5 text-slate-400">{r.environment_name}</td>
@@ -117,8 +117,8 @@ export default function Compare() {
             <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-card px-3 py-2 text-sm">
               <span>
                 {c.available ? <Link to={`/compare/${c.id}`} className="text-accent hover:underline">{c.labels.join('  vs  ')}</Link>
-                  : <span className="text-slate-500">{c.labels.join('  vs  ')} (unavailable)</span>}
-                <span className="ml-2 text-xs text-slate-500">{formatDate(c.created_at)}</span>
+                  : <span className="text-slate-400">{c.labels.join('  vs  ')} (unavailable)</span>}
+                <span className="ml-2 text-xs text-slate-400">{formatDate(c.created_at)}</span>
               </span>
               <button className={btnDanger} onClick={() => remove(c.id)}>Remove</button>
             </li>

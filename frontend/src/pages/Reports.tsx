@@ -112,7 +112,7 @@ function ReportPanel({ simId }: { simId: number }) {
           ))}
           <span className="text-xs text-slate-400">The file is saved on the server exactly as downloaded.</span>
         </div>
-        <p className="text-xs text-slate-500">
+        <p className="text-xs text-slate-400">
           The PDF uses a built-in font that covers Western European text only; other scripts show as “?” in the PDF. JSON and CSV keep every character.
         </p>
         {saved.length > 0 && (

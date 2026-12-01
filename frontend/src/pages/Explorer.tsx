@@ -95,7 +95,7 @@ function Inner() {
     rf.fitView({ nodes: [{ id }], duration: 400, padding: 1.5, maxZoom: 1 })
   }
 
-  if (error) return <div className="rounded-xl bg-danger/10 border border-danger/40 p-4 text-danger">{error}</div>
+  if (error) return <div className="rounded-xl bg-danger/10 border border-danger/40 p-4 text-red-400">{error}</div>
   if (!envs) return <div className="text-slate-400">Loading…</div>
   if (envs.length === 0)
     return (
@@ -166,12 +166,12 @@ function Inner() {
               </p>
               <LinkList title="Direct suppliers" items={suppliers.map((e) => ({ id: e.source_id, name: nm(e.source_id), note: `${e.relationship_type} ${e.strength}` }))} onPick={(id) => pick(String(id))} />
               <LinkList title="Direct dependents" items={dependents.map((e) => ({ id: e.destination_id, name: nm(e.destination_id), note: `${e.relationship_type} ${e.strength}` }))} onPick={(id) => pick(String(id))} />
-              <p className="text-xs text-slate-500">Simulated effect explanations arrive with the engine in Phases 4-5.</p>
+              <p className="text-xs text-slate-400">Simulated effect explanations arrive with the engine in Phases 4-5.</p>
             </section>
           ) : (
             <section className="rounded-xl border border-white/10 bg-card p-3 text-sm">
               <h2 className="mb-1 font-medium">Most connected nodes</h2>
-              <p className="mb-2 text-xs text-slate-500">
+              <p className="mb-2 text-xs text-slate-400">
                 Ranked by how many nodes depend on them, directly or indirectly. This is a structural count, not a simulation result.
               </p>
               <ul className="space-y-1">
@@ -209,12 +209,12 @@ function LinkList({ title, items, onPick }: {
   return (
     <div>
       <h3 className="mb-1 text-xs uppercase tracking-wide text-slate-400">{title}</h3>
-      {items.length === 0 ? <p className="text-xs text-slate-500">None</p> : (
+      {items.length === 0 ? <p className="text-xs text-slate-400">None</p> : (
         <ul className="space-y-0.5">
           {items.map((i) => (
             <li key={`${i.id}-${i.note}`}>
               <button className="flex w-full justify-between rounded-md px-2 py-1 text-left hover:bg-white/5" onClick={() => onPick(i.id)}>
-                <span>{i.name}</span><span className="text-xs text-slate-500">{i.note}</span>
+                <span>{i.name}</span><span className="text-xs text-slate-400">{i.note}</span>
               </button>
             </li>
           ))}

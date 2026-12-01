@@ -87,7 +87,7 @@ export default function NodeForm({ node, onSave, onDelete }: Props) {
       <Field label="Metadata (JSON)">
         <textarea rows={4} className={`${inputClass} font-mono text-xs`} {...bind('meta')} />
       </Field>
-      {err && <p className="text-xs text-danger">{err}</p>}
+      {err && <p className="text-xs text-red-400">{err}</p>}
       <div className="flex gap-2">
         <button className={btnPrimary} disabled={busy}>Save changes</button>
         <button type="button" className={btnDanger} onClick={onDelete}>Delete node</button>

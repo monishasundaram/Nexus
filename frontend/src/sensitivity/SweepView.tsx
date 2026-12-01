@@ -48,7 +48,7 @@ function ParamCard({ param, result, nodes }: { param: SweepParamResult; result: 
             <Tooltip contentStyle={TOOLTIP} formatter={(v) => (typeof v === 'number' ? num3(v) : '—')} labelFormatter={(x) => `Value ${x}`} />
             {param.baseline_value !== null && (
               <ReferenceLine x={param.baseline_value} stroke="#8B5CF6" strokeDasharray="4 4"
-                label={{ value: 'current', fill: '#8B5CF6', fontSize: 11, position: 'top' }} />
+                label={{ value: 'current', fill: '#C4B5FD', fontSize: 11, position: 'top' }} />
             )}
             <Line type="monotone" dataKey="y" stroke="#22D3EE" strokeWidth={2} dot={{ r: 3 }} connectNulls={false} isAnimationActive={false} />
           </LineChart>
@@ -69,7 +69,7 @@ function ParamCard({ param, result, nodes }: { param: SweepParamResult; result: 
         )}
       </div>
 
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Scrollable table">
         <table className="w-full min-w-190 text-left text-xs">
           <thead className="text-slate-400">
             <tr>
@@ -82,7 +82,7 @@ function ParamCard({ param, result, nodes }: { param: SweepParamResult; result: 
             {param.points.map((p) => (
               <tr key={p.value} className="border-t border-white/5">
                 <td className="py-1 pr-3 font-medium">
-                  {amount(p.value)}{p.value === param.baseline_value && <span className="ml-1 text-plasma">(current)</span>}
+                  {amount(p.value)}{p.value === param.baseline_value && <span className="ml-1 text-violet-300">(current)</span>}
                 </td>
                 <td className="pr-3">{score(p.metrics.impact_score)}</td>
                 <td className="pr-3">{p.metrics.affected_nodes}</td>

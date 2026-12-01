@@ -11,7 +11,7 @@ export function Answer({ rec }: { rec: ExplainRecord }) {
     <div className="space-y-2 rounded-lg border border-white/10 bg-surface p-3 text-sm">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <b className="text-slate-200">{rec.question}</b>
-        <span className={`rounded-full px-2 py-0.5 ${rec.mode === 'ai' ? 'bg-plasma/20 text-plasma' : 'bg-white/10 text-slate-300'}`}>
+        <span className={`rounded-full px-2 py-0.5 ${rec.mode === 'ai' ? 'bg-plasma/20 text-violet-300' : 'bg-white/10 text-slate-300'}`}>
           {MODE_LABEL[rec.mode]}
         </span>
       </div>
@@ -145,7 +145,7 @@ export default function ExplainPanel({ simId, nodes }: Props) {
             {history.map((h) => (
               <li key={h.id}>
                 <button className="text-left text-accent hover:underline" onClick={() => setCurrent(h)}>{h.question}</button>
-                <span className="text-slate-500"> · {MODE_LABEL[h.mode]}</span>
+                <span className="text-slate-400"> · {MODE_LABEL[h.mode]}</span>
               </li>
             ))}
           </ul>

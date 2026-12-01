@@ -32,7 +32,7 @@ export default function McView({ result, nodes }: { result: MonteCarloResult; no
 
       <section className="space-y-2 rounded-lg border border-white/10 bg-card p-4">
         <h3 className="font-medium">Inputs used (seed {result.seed}, {result.runs} runs)</h3>
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="w-full min-w-135 text-left text-xs">
             <thead className="text-slate-400">
               <tr><th className="py-1 pr-3">Parameter</th><th className="pr-3">Distribution</th><th className="pr-3">Low</th>
@@ -59,7 +59,7 @@ export default function McView({ result, nodes }: { result: MonteCarloResult; no
           Scenario as it stands: impact score {score(result.baseline.metrics.impact_score)}. p5 and p95 are the 5th and 95th
           percentiles of the sampled values.
         </p>
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="w-full min-w-190 text-left text-xs">
             <thead className="text-slate-400">
               <tr><th className="py-1 pr-3">Output</th>{COLS.map((c) => <th key={c} className="pr-3">{c}</th>)}</tr>
@@ -120,7 +120,7 @@ export default function McView({ result, nodes }: { result: MonteCarloResult; no
 
       <section className="space-y-2 rounded-lg border border-white/10 bg-card p-4">
         <h3 className="font-medium">Nodes most often worse off (share of sampled runs)</h3>
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="w-full min-w-135 text-left text-xs">
             <thead className="text-slate-400">
               <tr><th className="py-1 pr-3">Node</th><th className="pr-3">Category</th><th className="pr-3">Affected</th>
@@ -142,7 +142,7 @@ export default function McView({ result, nodes }: { result: MonteCarloResult; no
 
       <details className="rounded-lg border border-white/10 bg-card p-4 text-xs">
         <summary className="cursor-pointer font-medium text-slate-200">Every sampled run (first 100)</summary>
-        <div className="mt-2 overflow-x-auto">
+        <div className="mt-2 overflow-x-auto" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="w-full min-w-135 text-left">
             <thead className="text-slate-400">
               <tr><th className="py-1 pr-3">Run</th>

@@ -3,4 +3,4 @@ export const inputClass =
 export const btn = 'rounded-md border border-white/15 px-3 py-1.5 text-sm hover:bg-white/5 disabled:opacity-50'
 export const btnPrimary =
   'rounded-md bg-accent/90 px-3 py-1.5 text-sm font-medium text-navy hover:bg-accent disabled:opacity-50'
-export const btnDanger = 'rounded-md border border-danger/50 px-3 py-1.5 text-sm text-danger hover:bg-danger/10'
+export const btnDanger = 'rounded-md border border-danger/50 px-3 py-1.5 text-sm text-red-400 hover:bg-danger/10'

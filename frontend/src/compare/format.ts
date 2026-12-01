@@ -3,6 +3,10 @@ import type { Comparison } from '../types'
 export const SERIES_COLORS = ['#22D3EE', '#8B5CF6', '#F59E0B', '#22C55E', '#F472B6', '#94A3B8']
 export const seriesColor = (i: number) => SERIES_COLORS[i % SERIES_COLORS.length]
 
+/** Lighter versions of the same hues, for TEXT on dark backgrounds (the strong colours are fine for fills and borders). */
+const SERIES_TEXT = ['#67E8F9', '#C4B5FD', '#FCD34D', '#86EFAC', '#F9A8D4', '#CBD5E1']
+export const seriesTextColor = (i: number) => SERIES_TEXT[i % SERIES_TEXT.length]
+
 /** Formats one metric cell. Rows differ in precision; a missing recovery time means "not restored". */
 export function fmtMetric(key: string, v: number | null): string {
   if (v === null) return key === 'recovered_at' ? 'not restored' : '—'
@@ -27,6 +31,6 @@ export const fmtLevel = (x: number | null) => (x === null ? '—' : `${Math.roun
 /** Colour for a node's level relative to the reference run. */
 export function deltaTone(delta: number): string {
   if (delta > 1e-6) return 'text-ok'
-  if (delta < -1e-6) return 'text-danger'
+  if (delta < -1e-6) return 'text-red-400'
   return 'text-slate-300'
 }

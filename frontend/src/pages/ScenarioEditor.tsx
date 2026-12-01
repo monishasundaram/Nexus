@@ -154,7 +154,7 @@ function Editor({ id }: { id: number }) {
 
   if (loadError)
     return (
-      <div className="rounded-xl border border-danger/40 bg-danger/10 p-4 text-danger">
+      <div className="rounded-xl border border-danger/40 bg-danger/10 p-4 text-red-400">
         {loadError} <Link to="/scenarios" className="underline">Back to scenarios</Link>
       </div>
     )
@@ -178,7 +178,7 @@ function Editor({ id }: { id: number }) {
         </div>
       )}
       {msg && (
-        <div className={`rounded-xl border p-3 text-sm ${msg.kind === 'ok' ? 'border-ok/40 bg-ok/10 text-ok' : 'border-danger/40 bg-danger/10 text-danger'}`}>
+        <div className={`rounded-xl border p-3 text-sm ${msg.kind === 'ok' ? 'border-ok/40 bg-ok/10 text-ok' : 'border-danger/40 bg-danger/10 text-red-400'}`}>
           {msg.text}
         </div>
       )}
@@ -231,7 +231,7 @@ function Editor({ id }: { id: number }) {
                   className={`space-y-2 rounded-xl border bg-card p-3 ${level ? RING[level] : 'border-white/10'}`}>
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-slate-400">Event {i + 1}</span>
-                    <button type="button" className="text-xs text-danger hover:underline"
+                    <button type="button" className="text-xs text-red-400 hover:underline"
                       onClick={() => { setDrafts((ds) => ds.filter((x) => x.key !== d.key)); setDirty(true) }}>
                       Remove
                     </button>
@@ -251,7 +251,7 @@ function Editor({ id }: { id: number }) {
                       </select>
                     </Field>
                   </div>
-                  <p className="text-xs text-slate-500">{info.description}</p>
+                  <p className="text-xs text-slate-400">{info.description}</p>
                   <div className="grid gap-2 sm:grid-cols-3">
                     {info.param && (
                       <Field label={info.param_label ?? info.param}>

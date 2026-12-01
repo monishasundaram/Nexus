@@ -180,14 +180,14 @@ function Editor() {
 
   if (loadError)
     return (
-      <div className="rounded-xl bg-danger/10 border border-danger/40 p-4 text-danger">
+      <div className="rounded-xl bg-danger/10 border border-danger/40 p-4 text-red-400">
         {loadError} <Link to="/environments" className="underline">Back to environments</Link>
       </div>
     )
   if (!env) return <div className="text-slate-400">Loading…</div>
 
   const badge =
-    status.kind === 'error' ? 'bg-danger/15 text-danger'
+    status.kind === 'error' ? 'bg-danger/15 text-red-400'
     : status.kind === 'saving' ? 'bg-warn/15 text-warn'
     : 'bg-ok/15 text-ok'
 
@@ -199,7 +199,7 @@ function Editor() {
           <input key={env.id} defaultValue={env.name} aria-label="Environment name" className={inputClass}
             maxLength={120} onBlur={(e) => renameEnv(e.target.value)} />
         </div>
-        {env.is_demo && <span className="rounded-full bg-plasma/20 px-2 py-0.5 text-xs text-plasma">Synthetic demo data</span>}
+        {env.is_demo && <span className="rounded-full bg-plasma/20 px-2 py-0.5 text-xs text-violet-300">Synthetic demo data</span>}
         <span className={`ml-auto rounded-full px-3 py-1 text-xs ${badge}`}>
           {status.kind === 'saving' ? 'Saving…'
             : status.kind === 'error' ? `Error: ${status.text}`
@@ -219,7 +219,7 @@ function Editor() {
             onKeyDown={(e) => e.key === 'Enter' && focusSearch()} />
         </div>
         <button className={btn} onClick={runValidate}>Validate graph</button>
-        <span className="text-xs text-slate-500">Drag from a node's right handle to another node's left handle: source supplies destination.</span>
+        <span className="text-xs text-slate-400">Drag from a node's right handle to another node's left handle: source supplies destination.</span>
       </div>
 
       <div className="grid gap-3 lg:grid-cols-[1fr_22rem]">

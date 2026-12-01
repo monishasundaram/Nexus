@@ -85,7 +85,7 @@ export default function Interventions() {
         Benefits shown here are <b>modelled</b>; cost, physical feasibility and operations are not modelled.
       </p>
 
-      {error && <div className="rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm text-danger">{error}</div>}
+      {error && <div className="rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm text-red-400">{error}</div>}
       {!scenarios && !error && <p className="text-slate-400">Loading…</p>}
       {scenarios && lineages.length === 0 && (
         <div className="rounded-xl border border-dashed border-white/20 bg-card p-8 text-center">
@@ -103,10 +103,10 @@ export default function Interventions() {
             <button className={btnPrimary} disabled={busy || chosen.length < 2} onClick={compare}>
               Compare {chosen.length || ''} selected versions
             </button>
-            <span className="text-xs text-slate-500">The lowest version you tick is the reference. Versions without a simulation are run for you.</span>
+            <span className="text-xs text-slate-400">The lowest version you tick is the reference. Versions without a simulation are run for you.</span>
           </div>
 
-          <div className="overflow-x-auto rounded-xl border border-white/10">
+          <div className="overflow-x-auto rounded-xl border border-white/10" tabIndex={0} role="region" aria-label="Scrollable table">
             <table className="w-full min-w-190 text-left text-sm">
               <thead className="bg-surface text-xs uppercase tracking-wide text-slate-400">
                 <tr><th className="px-3 py-2" /><th className="px-3 py-2">Version</th><th className="px-3 py-2">Interventions</th><th className="px-3 py-2">Events</th><th className="px-3 py-2">Latest simulation</th><th className="px-3 py-2" /></tr>
@@ -120,13 +120,13 @@ export default function Interventions() {
                       <td className="px-3 py-2"><input type="checkbox" checked={picked.includes(s.id)} disabled={!selectable} aria-label={`Select version ${s.version}`} onChange={() => toggle(s.id)} /></td>
                       <td className="px-3 py-2 font-medium">v{s.version} <span className={`ml-1 rounded-full px-2 py-0.5 text-xs ${s.status === 'final' ? 'bg-ok/15 text-ok' : 'bg-warn/15 text-warn'}`}>{s.status}</span></td>
                       <td className="px-3 py-2 text-xs text-slate-300">
-                        {s.modification_labels.length === 0 ? <span className="text-slate-500">None (baseline)</span>
+                        {s.modification_labels.length === 0 ? <span className="text-slate-400">None (baseline)</span>
                           : <ul className="list-disc space-y-0.5 pl-4">{s.modification_labels.map((m, i) => <li key={i}>{m}</li>)}</ul>}
                       </td>
                       <td className="px-3 py-2 text-xs text-slate-400">{s.events.length}</td>
                       <td className="px-3 py-2 text-xs">
                         {sim?.metrics ? <Link to={`/results/${sim.id}`} className="hover:text-accent">#{sim.id} · score <b className="text-accent">{score(sim.metrics.impact_score)}</b> · {sim.metrics.affected_nodes} affected</Link>
-                          : <span className="text-slate-500">not run</span>}
+                          : <span className="text-slate-400">not run</span>}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 text-right">
                         <Link to={`/scenarios/${s.id}`} className={btn}>Open</Link>{' '}
@@ -139,7 +139,7 @@ export default function Interventions() {
               </tbody>
             </table>
           </div>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-400">
             Workflow: <b>New intervention version</b> → add interventions in the editor → Finalize → Run → tick the baseline and your versions → Compare.
             Archived scenarios are not listed.
           </p>

@@ -97,7 +97,7 @@ export default function ModificationsPanel({ scenarioId, status }: { scenarioId:
   return (
     <section className="space-y-2 rounded-xl border border-white/10 bg-card p-3">
       <h2 className="font-medium">Interventions ({mods.length})</h2>
-      <p className="text-xs text-slate-500">
+      <p className="text-xs text-slate-400">
         Modifications change a <b>copy</b> of the environment when this version is simulated. The saved environment is never changed.
         Effects are modelled only: cost, physical feasibility and operations are not.
       </p>
@@ -107,7 +107,7 @@ export default function ModificationsPanel({ scenarioId, status }: { scenarioId:
         {scenario.modification_labels.map((label, i) => (
           <li key={i} className="flex items-start justify-between gap-2 rounded-md bg-surface px-2 py-1 text-xs text-slate-200">
             <span>{label}</span>
-            {!locked && <button className="shrink-0 text-danger hover:underline" disabled={busy}
+            {!locked && <button className="shrink-0 text-red-400 hover:underline" disabled={busy}
               onClick={() => save(mods.filter((_, j) => j !== i))}>Remove</button>}
           </li>
         ))}
@@ -118,10 +118,10 @@ export default function ModificationsPanel({ scenarioId, status }: { scenarioId:
           {issues.map((i, k) => <li key={k} className={`rounded-md border px-2 py-1 text-xs ${TONE[i.level]}`}>{i.message}</li>)}
         </ul>
       )}
-      {error && <p className="text-xs text-danger">{error}</p>}
+      {error && <p className="text-xs text-red-400">{error}</p>}
 
       {locked ? (
-        <p className="text-xs text-slate-500">This version is final. Create a new version to change its interventions.</p>
+        <p className="text-xs text-slate-400">This version is final. Create a new version to change its interventions.</p>
       ) : open ? (
         <div className="space-y-2 rounded-md border border-white/10 p-2">
           <Field label="What do you want to change?">
@@ -129,7 +129,7 @@ export default function ModificationsPanel({ scenarioId, status }: { scenarioId:
               {MOD_KINDS.map((k) => <option key={k.kind} value={k.kind}>{k.label}</option>)}
             </select>
           </Field>
-          <p className="text-[11px] text-slate-500">{MOD_KINDS.find((k) => k.kind === form.kind)?.help}</p>
+          <p className="text-[11px] text-slate-400">{MOD_KINDS.find((k) => k.kind === form.kind)?.help}</p>
 
           {(form.kind === 'set_capacity' || form.kind === 'reduce_demand') && (
             <>
@@ -194,7 +194,7 @@ export default function ModificationsPanel({ scenarioId, status }: { scenarioId:
       ) : (
         <button className={btn} onClick={() => setOpen(true)}>+ Add intervention</button>
       )}
-      <p className="text-[11px] text-slate-500">To test restoring a road or a recovery, add a <i>Recovery</i> event instead. Events can only target nodes that already exist.</p>
+      <p className="text-[11px] text-slate-400">To test restoring a road or a recovery, add a <i>Recovery</i> event instead. Events can only target nodes that already exist.</p>
     </section>
   )
 }

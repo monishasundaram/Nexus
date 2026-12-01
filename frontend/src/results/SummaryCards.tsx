@@ -6,7 +6,7 @@ function Card({ title, value, sub, tone }: { title: string; value: string; sub?:
     <div className="rounded-xl border border-white/10 bg-card p-3">
       <div className="text-xs text-slate-400">{title}</div>
       <div className={`mt-1 text-2xl font-semibold ${tone ?? 'text-accent'}`}>{value}</div>
-      {sub && <div className="mt-1 text-xs text-slate-500">{sub}</div>}
+      {sub && <div className="mt-1 text-xs text-slate-400">{sub}</div>}
     </div>
   )
 }
@@ -29,17 +29,17 @@ export default function SummaryCards({ result }: { result: SimResult }) {
       <Card title="Affected nodes" value={`${m.affected_nodes} of ${m.total_nodes}`}
         sub={`${m.direct_nodes} direct · ${m.indirect_nodes} indirect`} tone="text-warn" />
       <Card title="Failed / degraded" value={`${m.failed_nodes} / ${m.degraded_nodes}`}
-        sub="Among the nodes that lost service" tone="text-danger" />
+        sub="Among the nodes that lost service" tone="text-red-400" />
       <div className="rounded-xl border border-white/10 bg-card p-3">
         <div className="text-xs text-slate-400">Unserved demand (baseline → scenario)</div>
         {unserved.length === 0 ? (
-          <div className="mt-1 text-sm text-slate-500">No resource node has declared demand.</div>
+          <div className="mt-1 text-sm text-slate-400">No resource node has declared demand.</div>
         ) : (
           <ul className="mt-1 space-y-0.5 text-sm">
             {unserved.map(([k, v]) => (
               <li key={k} className="flex justify-between gap-2">
                 <span className="truncate text-slate-300">{k}</span>
-                <span className={v.scenario > v.baseline ? 'text-danger' : 'text-ok'}>
+                <span className={v.scenario > v.baseline ? 'text-red-400' : 'text-ok'}>
                   {amount(v.baseline)} → {amount(v.scenario)}
                 </span>
               </li>

@@ -41,7 +41,7 @@ export default function Results() {
         <input className={inputClass} placeholder="Search by scenario or environment" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
 
-      {error && <div className="rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm text-danger">{error}</div>}
+      {error && <div className="rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm text-red-400">{error}</div>}
       {!rows && !error && <p className="text-slate-400">Loading…</p>}
 
       {rows && rows.length === 0 && (
@@ -54,7 +54,7 @@ export default function Results() {
       )}
 
       {rows && rows.length > 0 && (
-        <div className="overflow-x-auto rounded-xl border border-white/10">
+        <div className="overflow-x-auto rounded-xl border border-white/10" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="w-full min-w-190 text-left text-sm">
             <thead className="bg-surface text-xs uppercase tracking-wide text-slate-400">
               <tr>
@@ -67,11 +67,11 @@ export default function Results() {
               {shown.length === 0 && <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-400">No simulations match.</td></tr>}
               {shown.map((r) => (
                 <tr key={r.id} className="border-t border-white/5">
-                  <td className="px-3 py-1.5 text-slate-500">{r.id}</td>
-                  <td className="px-3 py-1.5 font-medium">{r.scenario_name || `#${r.scenario_id}`} <span className="text-xs text-slate-500">v{r.scenario_version}</span></td>
+                  <td className="px-3 py-1.5 text-slate-400">{r.id}</td>
+                  <td className="px-3 py-1.5 font-medium">{r.scenario_name || `#${r.scenario_id}`} <span className="text-xs text-slate-400">v{r.scenario_version}</span></td>
                   <td className="px-3 py-1.5 text-slate-400">{r.environment_name}</td>
                   <td className="px-3 py-1.5 text-xs text-slate-400">{formatDate(r.started_at)}</td>
-                  <td className="px-3 py-1.5"><span className={r.status === 'completed' ? 'text-ok' : 'text-danger'}>{r.status}</span></td>
+                  <td className="px-3 py-1.5"><span className={r.status === 'completed' ? 'text-ok' : 'text-red-400'}>{r.status}</span></td>
                   <td className="px-3 py-1.5 text-right">{r.metrics ? score(r.metrics.impact_score) : '—'}</td>
                   <td className="px-3 py-1.5 text-right">{r.metrics ? `${r.metrics.affected_nodes} / ${r.node_count}` : '—'}</td>
                   <td className="whitespace-nowrap px-3 py-1.5 text-right">

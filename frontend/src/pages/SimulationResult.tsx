@@ -37,7 +37,7 @@ function Loader({ id }: { id: number }) {
 
   if (error)
     return (
-      <div className="rounded-xl border border-danger/40 bg-danger/10 p-4 text-danger">
+      <div className="rounded-xl border border-danger/40 bg-danger/10 p-4 text-red-400">
         {error} <Link to="/results" className="underline">Back to results</Link>
       </div>
     )
@@ -104,9 +104,9 @@ function View({ sim, snap }: { sim: SimulationDetail; snap: Snapshot }) {
         <Link to="/results" className="text-sm text-slate-400 hover:text-accent">← Results</Link>
         <h1 className="text-xl font-semibold">{sim.scenario_name || `Scenario #${sim.scenario_id}`}</h1>
         <span className="rounded-full bg-white/10 px-2 py-0.5 text-xs">v{sim.scenario_version}</span>
-        <span className={`rounded-full px-2 py-0.5 text-xs ${sim.status === 'completed' ? 'bg-ok/15 text-ok' : 'bg-danger/15 text-danger'}`}>{sim.status}</span>
-        {snap.environment.is_demo && <span className="rounded-full bg-plasma/20 px-2 py-0.5 text-xs text-plasma">Synthetic demo data</span>}
-        <span className="ml-auto text-xs text-slate-500">
+        <span className={`rounded-full px-2 py-0.5 text-xs ${sim.status === 'completed' ? 'bg-ok/15 text-ok' : 'bg-danger/15 text-red-400'}`}>{sim.status}</span>
+        {snap.environment.is_demo && <span className="rounded-full bg-plasma/20 px-2 py-0.5 text-xs text-violet-300">Synthetic demo data</span>}
+        <span className="ml-auto text-xs text-slate-400">
           Simulation #{sim.id} · {sim.environment_name} · {formatDate(sim.started_at)} · model v{sim.model_version}
         </span>
       </div>
@@ -116,7 +116,7 @@ function View({ sim, snap }: { sim: SimulationDetail; snap: Snapshot }) {
         They are not predictions of real-world behaviour. See the Assumptions tab.
       </p>
 
-      {error && <div className="rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm text-danger">{error}</div>}
+      {error && <div className="rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm text-red-400">{error}</div>}
 
       <div className="flex flex-wrap gap-2">
         <button className={btnPrimary} disabled={busy} onClick={runAgain}>Run again</button>
@@ -133,7 +133,7 @@ function View({ sim, snap }: { sim: SimulationDetail; snap: Snapshot }) {
       </div>
 
       {!result ? (
-        <div className="rounded-xl border border-danger/40 bg-danger/10 p-4 text-sm text-danger">
+        <div className="rounded-xl border border-danger/40 bg-danger/10 p-4 text-sm text-red-400">
           This simulation has no results{sim.error_summary ? `: ${sim.error_summary}` : '.'}
         </div>
       ) : (
@@ -157,7 +157,7 @@ function View({ sim, snap }: { sim: SimulationDetail; snap: Snapshot }) {
               <ul className="list-disc space-y-0.5 pl-5 text-sm text-slate-300">
                 {snap.modification_labels.map((m, i) => <li key={i}>{m}</li>)}
               </ul>
-              <p className="mt-1 text-xs text-slate-500">The saved environment was not changed. New nodes are marked NEW in the graph.</p>
+              <p className="mt-1 text-xs text-slate-400">The saved environment was not changed. New nodes are marked NEW in the graph.</p>
             </section>
           )}
           <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">

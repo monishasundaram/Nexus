@@ -62,9 +62,9 @@ export default function ReportView({ report: r }: { report: ReportDoc }) {
       <Section title="Summary metrics">
         <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
           <div className="rounded-md bg-surface p-2"><div className="text-slate-400">Impact score (index)</div><div className="text-lg font-semibold text-accent">{score(s.impact_score)}</div></div>
-          <div className="rounded-md bg-surface p-2"><div className="text-slate-400">Affected nodes</div><div className="text-lg font-semibold">{s.affected_nodes} / {s.total_nodes}</div><div className="text-slate-500">{s.direct_nodes} direct, {s.indirect_nodes} indirect</div></div>
+          <div className="rounded-md bg-surface p-2"><div className="text-slate-400">Affected nodes</div><div className="text-lg font-semibold">{s.affected_nodes} / {s.total_nodes}</div><div className="text-slate-400">{s.direct_nodes} direct, {s.indirect_nodes} indirect</div></div>
           <div className="rounded-md bg-surface p-2"><div className="text-slate-400">Failed / degraded</div><div className="text-lg font-semibold">{s.failed_nodes} / {s.degraded_nodes}</div></div>
-          <div className="rounded-md bg-surface p-2"><div className="text-slate-400">Impact-hours</div><div className="text-lg font-semibold">{amount(s.impact_hours)}</div><div className="text-slate-500">{s.recovered_at === null ? 'no recovery in the run' : `recovered at ${hours(s.recovered_at)}`}</div></div>
+          <div className="rounded-md bg-surface p-2"><div className="text-slate-400">Impact-hours</div><div className="text-lg font-semibold">{amount(s.impact_hours)}</div><div className="text-slate-400">{s.recovered_at === null ? 'no recovery in the run' : `recovered at ${hours(s.recovered_at)}`}</div></div>
         </div>
         {Object.entries(r.unserved).length > 0 && (
           <ul className="text-xs text-slate-300">
@@ -80,7 +80,7 @@ export default function ReportView({ report: r }: { report: ReportDoc }) {
       </Section>
 
       <Section title={`Affected nodes (${r.affected_nodes.length})`}>
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="w-full min-w-135 text-left text-xs">
             <thead className="text-slate-400"><tr><th className="py-1 pr-3">Node</th><th className="pr-3">Category</th><th className="pr-3">Level before</th><th className="pr-3">Level after</th><th className="pr-3">State</th><th className="pr-3">Impact</th></tr></thead>
             <tbody>
@@ -97,7 +97,7 @@ export default function ReportView({ report: r }: { report: ReportDoc }) {
       </Section>
 
       <Section title={`Dependency traces (${r.traces.length})`}>
-        <ul className="max-h-72 space-y-1 overflow-y-auto text-xs text-slate-300">
+        <ul tabIndex={0} aria-label="Dependency traces, scrollable" className="max-h-72 space-y-1 overflow-y-auto text-xs text-slate-300">
           {r.traces.map((t) => <li key={t.node_id}>{t.explanation}</li>)}
         </ul>
       </Section>

@@ -1,19 +1,22 @@
+import { lazy } from 'react'
 import { Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
-import AnalysisView from './pages/AnalysisView'
-import Compare from './pages/Compare'
-import ComparisonView from './pages/ComparisonView'
 import Dashboard from './pages/Dashboard'
-import EnvironmentEditor from './pages/EnvironmentEditor'
-import Environments from './pages/Environments'
-import Explorer from './pages/Explorer'
-import Interventions from './pages/Interventions'
-import Reports from './pages/Reports'
-import Results from './pages/Results'
-import ScenarioEditor from './pages/ScenarioEditor'
-import Scenarios from './pages/Scenarios'
-import Sensitivity from './pages/Sensitivity'
-import SimulationResult from './pages/SimulationResult'
+
+// Every page except the landing page is loaded only when it is first opened.
+const AnalysisView = lazy(() => import('./pages/AnalysisView'))
+const Compare = lazy(() => import('./pages/Compare'))
+const ComparisonView = lazy(() => import('./pages/ComparisonView'))
+const EnvironmentEditor = lazy(() => import('./pages/EnvironmentEditor'))
+const Environments = lazy(() => import('./pages/Environments'))
+const Explorer = lazy(() => import('./pages/Explorer'))
+const Interventions = lazy(() => import('./pages/Interventions'))
+const Reports = lazy(() => import('./pages/Reports'))
+const Results = lazy(() => import('./pages/Results'))
+const ScenarioEditor = lazy(() => import('./pages/ScenarioEditor'))
+const Scenarios = lazy(() => import('./pages/Scenarios'))
+const Sensitivity = lazy(() => import('./pages/Sensitivity'))
+const SimulationResult = lazy(() => import('./pages/SimulationResult'))
 
 export default function App() {
   return (

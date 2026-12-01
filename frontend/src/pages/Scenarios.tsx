@@ -118,7 +118,7 @@ export default function Scenarios() {
         </label>
       </div>
 
-      {error && <div className="rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm text-danger">{error}</div>}
+      {error && <div className="rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm text-red-400">{error}</div>}
       {info && <div className="rounded-xl border border-ok/40 bg-ok/10 p-3 text-sm text-ok">{info}</div>}
       {!scenarios && !error && <p className="text-slate-400">Loading…</p>}
 
@@ -141,15 +141,15 @@ export default function Scenarios() {
                 </span>
               </div>
             </div>
-            <p className="text-xs text-slate-500">{s.environment_name}</p>
+            <p className="text-xs text-slate-400">{s.environment_name}</p>
             <p className="line-clamp-2 text-sm text-slate-400">{s.description || 'No description'}</p>
             <div className="flex flex-wrap gap-1">
               {[...new Set(s.events.map((e) => e.event_type))].map((t) => (
-                <span key={t} className="rounded bg-plasma/15 px-1.5 py-0.5 text-xs text-plasma">{label(t)}</span>
+                <span key={t} className="rounded bg-plasma/15 px-1.5 py-0.5 text-xs text-violet-300">{label(t)}</span>
               ))}
-              {s.events.length === 0 && <span className="text-xs text-slate-500">No events yet</span>}
+              {s.events.length === 0 && <span className="text-xs text-slate-400">No events yet</span>}
             </div>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-400">
               {s.events.length} events · {s.simulation_count} simulations · updated {formatDate(s.updated_at)}
             </p>
             <div className="flex flex-wrap gap-2 pt-1">

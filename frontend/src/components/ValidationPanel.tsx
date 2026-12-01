@@ -13,14 +13,14 @@ export default function ValidationPanel({
     <section className="rounded-xl bg-card border border-white/10 p-3 space-y-2">
       <div className="flex items-center justify-between">
         <h2 className="font-medium">Validation</h2>
-        <span className={`rounded-full px-2 py-0.5 text-xs ${report.valid ? 'bg-ok/15 text-ok' : 'bg-danger/15 text-danger'}`}>
+        <span className={`rounded-full px-2 py-0.5 text-xs ${report.valid ? 'bg-ok/15 text-ok' : 'bg-danger/15 text-red-400'}`}>
           {report.valid ? 'Valid' : 'Invalid'} · {report.error_count} errors · {report.warning_count} warnings
         </span>
       </div>
       {report.issues.length === 0 && (
         <p className="text-sm text-slate-400">No issues found in {report.stats.node_count} nodes and {report.stats.edge_count} connections.</p>
       )}
-      <ul className="space-y-1.5 max-h-72 overflow-y-auto">
+      <ul tabIndex={0} aria-label="Validation messages, scrollable" className="space-y-1.5 max-h-72 overflow-y-auto">
         {report.issues.map((i, idx) => (
           <li key={idx}>
             <button onClick={() => onSelect(i)}

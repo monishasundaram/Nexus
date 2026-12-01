@@ -23,7 +23,7 @@ export default function Dashboard() {
       .catch((e) => setError(e.message))
   }, [])
 
-  if (error) return <div className="rounded-xl bg-danger/10 border border-danger/40 p-4 text-danger">
+  if (error) return <div className="rounded-xl bg-danger/10 border border-danger/40 p-4 text-red-400">
     Could not reach the backend: {error}. Is uvicorn running?</div>
   if (!data) return <div className="text-slate-400">Loading…</div>
 
@@ -56,11 +56,11 @@ export default function Dashboard() {
             <h2 className="font-medium mb-2">Latest simulation result</h2>
             {latest ? (
               <Link to={`/results/${latest.id}`} className="block rounded-md p-2 hover:bg-white/5">
-                <div className="font-medium">{latest.scenario_name} <span className="text-xs text-slate-500">v{latest.scenario_version}</span></div>
+                <div className="font-medium">{latest.scenario_name} <span className="text-xs text-slate-400">v{latest.scenario_version}</span></div>
                 <div className="mt-1 text-sm text-slate-300">
                   Impact score <b className="text-accent">{score(latest.impact_score as number)}</b> · {latest.affected_nodes} nodes affected
                 </div>
-                <div className="text-xs text-slate-500">{formatDate(latest.started_at)}</div>
+                <div className="text-xs text-slate-400">{formatDate(latest.started_at)}</div>
               </Link>
             ) : <p className="text-sm text-slate-400">No simulations run yet. Finalize a scenario and press Run simulation.</p>}
           </section>
@@ -74,12 +74,12 @@ export default function Dashboard() {
                   <ul>
                     {data.most_affected_nodes.map((n) => (
                       <li key={n.name} className="flex justify-between text-sm py-0.5">
-                        <span>{n.name} <span className="text-xs capitalize text-slate-500">{n.category}</span></span>
+                        <span>{n.name} <span className="text-xs capitalize text-slate-400">{n.category}</span></span>
                         <span className="text-slate-400">{n.count} of {data.runs_counted} runs</span>
                       </li>
                     ))}
                   </ul>
-                  <p className="mt-2 text-xs text-slate-500">Counted over your latest {data.runs_counted} completed simulation(s).</p>
+                  <p className="mt-2 text-xs text-slate-400">Counted over your latest {data.runs_counted} completed simulation(s).</p>
                 </>
               )}
           </section>
@@ -103,8 +103,8 @@ export default function Dashboard() {
                 <div key={c.id} className="py-1 text-sm">
                   {c.available
                     ? <Link to={`/compare/${c.id}`} className="hover:text-accent">{c.labels.join(' vs ')}</Link>
-                    : <span className="text-slate-500">{c.labels.join(' vs ')} (unavailable)</span>}
-                  <div className="text-xs text-slate-500">{formatDate(c.created_at)}</div>
+                    : <span className="text-slate-400">{c.labels.join(' vs ')} (unavailable)</span>}
+                  <div className="text-xs text-slate-400">{formatDate(c.created_at)}</div>
                 </div>))}
           </section>
           <section className="rounded-xl bg-card border border-white/10 p-4">

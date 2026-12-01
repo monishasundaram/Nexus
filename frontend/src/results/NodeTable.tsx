@@ -44,10 +44,10 @@ export default function NodeTable({ rows, selected, onSelect }: Props) {
           <option value="importance">Most important first</option>
           <option value="name">Name</option>
         </select>
-        <span className="text-xs text-slate-500">{shown.length} of {rows.length} nodes</span>
+        <span className="text-xs text-slate-400">{shown.length} of {rows.length} nodes</span>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-white/10">
+      <div className="overflow-x-auto rounded-xl border border-white/10" tabIndex={0} role="region" aria-label="Scrollable table">
         <table className="w-full min-w-160 text-left text-sm">
           <thead className="bg-surface text-xs uppercase tracking-wide text-slate-400">
             <tr>
@@ -67,7 +67,7 @@ export default function NodeTable({ rows, selected, onSelect }: Props) {
                 <td className="px-3 py-1.5 font-medium">{r.name}</td>
                 <td className="px-3 py-1.5 capitalize text-slate-400">{r.category}</td>
                 <td className="px-3 py-1.5">{pct(r.baseline_level)} → {pct(r.level)}</td>
-                <td className={`px-3 py-1.5 ${r.delta < 0 ? 'text-danger' : r.delta > 0 ? 'text-ok' : 'text-slate-500'}`}>{deltaPts(r.delta)}</td>
+                <td className={`px-3 py-1.5 ${r.delta < 0 ? 'text-red-400' : r.delta > 0 ? 'text-ok' : 'text-slate-400'}`}>{deltaPts(r.delta)}</td>
                 <td className="px-3 py-1.5">
                   <span className="inline-flex items-center gap-1.5 capitalize">
                     <span className="h-2 w-2 rounded-full" style={{ background: STATE_COLORS[r.state] }} />{r.state}

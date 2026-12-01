@@ -12,12 +12,12 @@ export default function DiffNode({ data }: NodeProps<DiffFlowNode>) {
       <Handle type="target" position={Position.Left} isConnectable={false} style={{ background: '#22D3EE' }} />
       <div className="flex items-center justify-between gap-1">
         <span className="truncate font-medium text-slate-100">{data.name}</span>
-        {data.added && <span className="shrink-0 rounded bg-plasma/30 px-1 text-[10px] text-plasma">NEW</span>}
+        {data.added && <span className="shrink-0 rounded bg-plasma/30 px-1 text-[10px] text-violet-300">NEW</span>}
       </div>
       <div className="mt-1 text-slate-400">
         {data.status === 'new'
           ? <>only in this run · {fmtLevel(data.sel)}</>
-          : <>{fmtLevel(data.ref)} → <span className={changed ? (data.status === 'better' ? 'text-ok' : 'text-danger') : 'text-slate-200'}>{fmtLevel(data.sel)}</span></>}
+          : <>{fmtLevel(data.ref)} → <span className={changed ? (data.status === 'better' ? 'text-ok' : 'text-red-400') : 'text-slate-200'}>{fmtLevel(data.sel)}</span></>}
       </div>
       <Handle type="source" position={Position.Right} isConnectable={false} style={{ background: '#8B5CF6' }} />
     </div>

@@ -21,7 +21,7 @@ interface Props {
 function classify(n: NodeResult): { label: string; tone: string } {
   if (n.trend === 'better') return { label: 'Improved vs. baseline', tone: 'text-ok' }
   if (n.trend === 'worse') return n.impact === 'direct'
-    ? { label: 'Directly affected', tone: 'text-danger' }
+    ? { label: 'Directly affected', tone: 'text-red-400' }
     : { label: 'Indirectly affected', tone: 'text-warn' }
   if (n.absorbed) return { label: 'Hit directly, but absorbed', tone: 'text-ok' }
   return { label: 'Not affected', tone: 'text-slate-300' }
@@ -78,7 +78,7 @@ export default function NodePanel({ node, trace, events, suppliers, capacity, on
             <div className="flex flex-wrap items-center gap-1 text-xs">
               {trace.path.map((id, i) => (
                 <span key={`${id}-${i}`} className="flex items-center gap-1">
-                  {i > 0 && <span className="text-slate-500">→</span>}
+                  {i > 0 && <span className="text-slate-400">→</span>}
                   <button className={`rounded px-1.5 py-0.5 ${id === node.node_id ? 'bg-accent/20 text-accent' : 'bg-white/5 hover:bg-white/10'}`}
                     onClick={() => onSelect(id)}>
                     {trace.path_names[i]}
@@ -99,7 +99,7 @@ export default function NodePanel({ node, trace, events, suppliers, capacity, on
       <div>
         <h3 className="mb-1 text-xs uppercase tracking-wide text-slate-400">Inputs from suppliers</h3>
         {suppliers.length === 0 ? (
-          <p className="text-xs text-slate-500">This node has no suppliers; only its own state and events matter.</p>
+          <p className="text-xs text-slate-400">This node has no suppliers; only its own state and events matter.</p>
         ) : (
           <ul className="space-y-0.5">
             {suppliers.map((s) => (
@@ -107,7 +107,7 @@ export default function NodePanel({ node, trace, events, suppliers, capacity, on
                 <button className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs hover:bg-white/5"
                   onClick={() => onSelect(s.edge.source_id)}>
                   <span className="truncate">{s.name}</span>
-                  <span className="shrink-0 text-slate-500">
+                  <span className="shrink-0 text-slate-400">
                     {s.edge.relationship_type} {s.edge.strength} · {pct(s.baseline)} → {pct(s.level)}
                   </span>
                 </button>
@@ -115,7 +115,7 @@ export default function NodePanel({ node, trace, events, suppliers, capacity, on
             ))}
           </ul>
         )}
-        <p className="mt-2 text-[11px] text-slate-500">
+        <p className="mt-2 text-[11px] text-slate-400">
           Formulas: docs/simulation-model.md. Required suppliers limit this node, partial suppliers multiply their losses, backups add to the supply.
         </p>
       </div>

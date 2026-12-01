@@ -57,7 +57,7 @@ export default function Environments() {
         <button className={btnPrimary} disabled={busy || !name.trim()}>Create</button>
       </form>
 
-      {error && <div className="rounded-xl bg-danger/10 border border-danger/40 p-3 text-sm text-danger">{error}</div>}
+      {error && <div className="rounded-xl bg-danger/10 border border-danger/40 p-3 text-sm text-red-400">{error}</div>}
       {!envs && !error && <p className="text-slate-400">Loading…</p>}
 
       {envs && envs.length === 0 && (
@@ -73,11 +73,11 @@ export default function Environments() {
             <div className="flex items-start justify-between gap-2">
               <h2 className="font-medium">{env.name}</h2>
               {env.is_demo && (
-                <span className="shrink-0 rounded-full bg-plasma/20 px-2 py-0.5 text-xs text-plasma">Synthetic demo</span>
+                <span className="shrink-0 rounded-full bg-plasma/20 px-2 py-0.5 text-xs text-violet-300">Synthetic demo</span>
               )}
             </div>
             <p className="text-sm text-slate-400 line-clamp-2">{env.description || 'No description'}</p>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-400">
               {env.node_count} nodes · {env.edge_count} connections · updated {formatDate(env.updated_at)}
             </p>
             <div className="flex flex-wrap gap-2 pt-1">

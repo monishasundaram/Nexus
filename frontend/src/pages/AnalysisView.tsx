@@ -22,7 +22,7 @@ function Loader({ id }: { id: number }) {
   }, [id])
   if (error)
     return (
-      <div className="rounded-xl border border-danger/40 bg-danger/10 p-4 text-danger">
+      <div className="rounded-xl border border-danger/40 bg-danger/10 p-4 text-red-400">
         {error} <Link to="/sensitivity" className="underline">Back to sensitivity analysis</Link>
       </div>
     )
@@ -37,7 +37,7 @@ function View({ a }: { a: Analysis }) {
       <div className="flex flex-wrap items-center gap-3">
         <Link to="/sensitivity" className="text-sm text-slate-400 hover:text-accent">← Sensitivity analysis</Link>
         <h1 className="text-xl font-semibold">{a.kind === 'sweep' ? 'Sensitivity sweep' : 'Monte Carlo analysis'} #{a.id}</h1>
-        <span className="text-xs text-slate-500">
+        <span className="text-xs text-slate-400">
           {a.scenario.name} v{a.scenario_version} · {a.environment.name} · model v{a.model_version} · {formatDate(a.created_at)}
         </span>
       </div>

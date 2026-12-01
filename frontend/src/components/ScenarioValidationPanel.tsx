@@ -13,12 +13,12 @@ export default function ScenarioValidationPanel({
     <section className="space-y-2 rounded-xl border border-white/10 bg-card p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-medium">Validation</h2>
-        <span className={`rounded-full px-2 py-0.5 text-xs ${report.valid ? 'bg-ok/15 text-ok' : 'bg-danger/15 text-danger'}`}>
+        <span className={`rounded-full px-2 py-0.5 text-xs ${report.valid ? 'bg-ok/15 text-ok' : 'bg-danger/15 text-red-400'}`}>
           {report.valid ? 'Ready to finalize' : 'Not ready'} · {report.error_count} errors · {report.warning_count} warnings
         </span>
       </div>
       {report.issues.length === 0 && <p className="text-sm text-slate-400">No issues found.</p>}
-      <ul className="max-h-80 space-y-1.5 overflow-y-auto">
+      <ul tabIndex={0} aria-label="Validation messages, scrollable" className="max-h-80 space-y-1.5 overflow-y-auto">
         {report.issues.map((i, idx) => (
           <li key={idx}>
             <button onClick={() => onSelect(i)}
