@@ -1,7 +1,10 @@
 import os
 from pathlib import Path
 
+from .envfile import load_env_file
+
 BASE_DIR = Path(__file__).resolve().parent.parent
+load_env_file(BASE_DIR / ".env")  # optional settings file (see .env.example); real environment variables win
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{(BASE_DIR / 'nexus.db').as_posix()}")
 MODEL_VERSION = "1.0.0"
 
@@ -26,3 +29,14 @@ MAX_QUESTION_CHARS = 500
 AI_DEFAULT_MODEL = "claude-sonnet-5-5"
 AI_TIMEOUT_SECONDS = 30.0
 AI_MAX_ANSWER_CHARS = 1500
+
+# Security and reliability (Phase 9). All of these can be changed with environment variables.
+def _csv(name: str, default: str) -> list[str]:
+    return [x.strip() for x in os.getenv(name, default).split(",") if x.strip()]
+
+
+# NEXUS has no login. It is meant for a local or controlled network, so only these Host names are served.
+ALLOWED_HOSTS = _csv("NEXUS_ALLOWED_HOSTS", "localhost,127.0.0.1")
+CORS_ORIGINS = _csv("NEXUS_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+MAX_BODY_BYTES = int(os.getenv("NEXUS_MAX_BODY_BYTES", "2000000"))          # largest accepted request body
+HEAVY_LIMIT_PER_MINUTE = int(os.getenv("NEXUS_HEAVY_LIMIT_PER_MINUTE", "60"))  # simulations, analyses, reports, explanations

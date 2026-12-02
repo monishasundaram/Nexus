@@ -30,7 +30,15 @@ def client():
             db.close()
 
     app.dependency_overrides[get_db] = override
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://localhost") as c:
         yield c
     app.dependency_overrides.clear()
     engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _relaxed_rate_limit(monkeypatch):
+    """The suite makes many heavy calls in a few seconds; the rate limiter has its own tests."""
+    from app import config, security
+    monkeypatch.setattr(config, "HEAVY_LIMIT_PER_MINUTE", 100_000)
+    security.limiter.reset()

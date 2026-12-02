@@ -1,0 +1,23 @@
+# Known limitations
+
+## Scientific
+* The model is an **educational simplification** with synthetic data. It does not model physics (power flow, hydraulics, traffic), human behaviour, cost, repair crews or feasibility.
+* The impact score is a **modelled index** from importance weights the user or the demo chose. It is not a probability and has not been calibrated against real events.
+* Time is handled as a sequence of **steady states**, one per change point; transients between them are not modelled. Only the peak step is shown on the results graph (no time slider yet).
+* Sweeps change one input at a time (no interactions). Monte Carlo draws inputs independently from user-chosen distributions; those are assumptions, not data. A sweep's "largest step" depends on the values the user chose.
+* In capacity, demand and strength analyses the score of each run is measured against that run's own baseline.
+* The explanation checker verifies numbers and citations, not wording; an AI could still phrase a true number misleadingly.
+
+## Security and operations
+* **No authentication or user accounts.** Use only on a local or controlled network. Host checking, request limits and rate limits reduce accidents; they are not a substitute for login if exposed to the internet.
+* The rate limiter is in memory and per process (a restart clears it; several server processes would each count separately).
+* Analyses and report generation run **inside the request** with a 20-second budget; there is no background job queue. Very large jobs are refused, not queued.
+* Report files are stored on the server's disk; there is no per-user protection of downloads (see the first point).
+* SQLite is used. The schema avoids SQLite-only features, but **it has never been run on PostgreSQL**.
+* Backups and data export are manual (copy `nexus.db` and `storage/reports`).
+
+## Features not built
+* The optional **Leaflet map** view; a **time slider** for the results graph; reordering interventions; events that target nodes added by an intervention; per-user accounts.
+* **PDF fonts** cover Western European text only; other scripts print as `?` in the PDF (JSON and CSV are complete).
+* The frontend has automated tests for its logic and a server-side render check of the newer views, plus the browser audit tool, but **no automated click-through tests of the graph editor** (dragging, connecting nodes) or scenario forms; those were checked by hand in earlier phases.
+* Not tested: Windows with Python 3.14 (development was verified on Python 3.12), and a successful answer from a real AI provider (only the failure path and a mock were exercised).
