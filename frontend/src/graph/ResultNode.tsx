@@ -5,7 +5,7 @@ import { CATEGORY_COLORS, STATE_COLORS } from './style'
 
 export default function ResultNode({ data }: NodeProps<ResultFlowNode>) {
   const r = data.result
-  const ring = data.mark === 'selected' ? '#22D3EE' : data.mark === 'path' ? '#8B5CF6'
+  const ring = data.mark === 'selected' ? '#FFC107' : data.mark === 'path' ? '#7FA6C9'
     : r.impact === 'direct' ? '#FFFFFF' : 'rgba(255,255,255,0.14)'
   return (
     <div
@@ -13,10 +13,10 @@ export default function ResultNode({ data }: NodeProps<ResultFlowNode>) {
       style={{ borderColor: ring, opacity: data.dim ? 0.2 : 1 }}
     >
       <span className="absolute left-0 top-0 h-full w-1.5 rounded-l-md" style={{ background: CATEGORY_COLORS[r.category] }} />
-      <Handle type="target" position={Position.Left} isConnectable={false} style={{ background: '#22D3EE' }} />
+      <Handle type="target" position={Position.Left} isConnectable={false} style={{ background: '#FFC107' }} />
       <div className="flex items-center justify-between gap-1">
         <span className="truncate font-medium text-slate-100">{r.name}</span>
-        {data.snap.added && <span className="shrink-0 rounded bg-plasma/30 px-1 text-[10px] text-violet-300">NEW</span>}
+        {data.snap.added && <span className="shrink-0 rounded bg-plasma/30 px-1 text-[10px] text-sky-300">NEW</span>}
       </div>
       <div className="mt-1 flex items-center gap-1.5 text-slate-400">
         <span className="h-2 w-2 rounded-full" style={{ background: STATE_COLORS[r.state] }} />
@@ -30,7 +30,7 @@ export default function ResultNode({ data }: NodeProps<ResultFlowNode>) {
           {r.baseline_level !== r.level && ` · was ${pct(r.baseline_level)}`}
         </div>
       )}
-      <Handle type="source" position={Position.Right} isConnectable={false} style={{ background: '#8B5CF6' }} />
+      <Handle type="source" position={Position.Right} isConnectable={false} style={{ background: '#7FA6C9' }} />
     </div>
   )
 }

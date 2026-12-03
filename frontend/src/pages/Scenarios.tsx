@@ -145,7 +145,7 @@ export default function Scenarios() {
             <p className="line-clamp-2 text-sm text-slate-400">{s.description || 'No description'}</p>
             <div className="flex flex-wrap gap-1">
               {[...new Set(s.events.map((e) => e.event_type))].map((t) => (
-                <span key={t} className="rounded bg-plasma/15 px-1.5 py-0.5 text-xs text-violet-300">{label(t)}</span>
+                <span key={t} className="rounded bg-plasma/15 px-1.5 py-0.5 text-xs text-sky-300">{label(t)}</span>
               ))}
               {s.events.length === 0 && <span className="text-xs text-slate-400">No events yet</span>}
             </div>

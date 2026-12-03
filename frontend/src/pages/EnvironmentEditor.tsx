@@ -199,7 +199,7 @@ function Editor() {
           <input key={env.id} defaultValue={env.name} aria-label="Environment name" className={inputClass}
             maxLength={120} onBlur={(e) => renameEnv(e.target.value)} />
         </div>
-        {env.is_demo && <span className="rounded-full bg-plasma/20 px-2 py-0.5 text-xs text-violet-300">Synthetic demo data</span>}
+        {env.is_demo && <span className="rounded-full bg-plasma/20 px-2 py-0.5 text-xs text-sky-300">Synthetic demo data</span>}
         <span className={`ml-auto rounded-full px-3 py-1 text-xs ${badge}`}>
           {status.kind === 'saving' ? 'Saving…'
             : status.kind === 'error' ? `Error: ${status.text}`
@@ -244,9 +244,9 @@ function Editor() {
             minZoom={0.1}
             fitView
           >
-            <Background gap={24} color="#243049" />
+            <Background gap={24} color="#2F383F" />
             <Controls />
-            <MiniMap pannable zoomable maskColor="rgba(11,16,32,0.7)" style={{ background: '#111827' }}
+            <MiniMap pannable zoomable maskColor="rgba(13,15,16,0.7)" style={{ background: '#14181B' }}
               nodeColor={(n) => CATEGORY_COLORS[(n.data as InfraData).node.category]} />
           </ReactFlow>
         </div>

@@ -73,7 +73,7 @@ export default function Environments() {
             <div className="flex items-start justify-between gap-2">
               <h2 className="font-medium">{env.name}</h2>
               {env.is_demo && (
-                <span className="shrink-0 rounded-full bg-plasma/20 px-2 py-0.5 text-xs text-violet-300">Synthetic demo</span>
+                <span className="shrink-0 rounded-full bg-plasma/20 px-2 py-0.5 text-xs text-sky-300">Synthetic demo</span>
               )}
             </div>
             <p className="text-sm text-slate-400 line-clamp-2">{env.description || 'No description'}</p>

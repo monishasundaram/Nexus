@@ -11,7 +11,7 @@ export function Answer({ rec }: { rec: ExplainRecord }) {
     <div className="space-y-2 rounded-lg border border-white/10 bg-surface p-3 text-sm">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <b className="text-slate-200">{rec.question}</b>
-        <span className={`rounded-full px-2 py-0.5 ${rec.mode === 'ai' ? 'bg-plasma/20 text-violet-300' : 'bg-white/10 text-slate-300'}`}>
+        <span className={`rounded-full px-2 py-0.5 ${rec.mode === 'ai' ? 'bg-plasma/20 text-sky-300' : 'bg-white/10 text-slate-300'}`}>
           {MODE_LABEL[rec.mode]}
         </span>
       </div>

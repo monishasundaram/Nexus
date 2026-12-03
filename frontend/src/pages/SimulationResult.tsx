@@ -105,7 +105,7 @@ function View({ sim, snap }: { sim: SimulationDetail; snap: Snapshot }) {
         <h1 className="text-xl font-semibold">{sim.scenario_name || `Scenario #${sim.scenario_id}`}</h1>
         <span className="rounded-full bg-white/10 px-2 py-0.5 text-xs">v{sim.scenario_version}</span>
         <span className={`rounded-full px-2 py-0.5 text-xs ${sim.status === 'completed' ? 'bg-ok/15 text-ok' : 'bg-danger/15 text-red-400'}`}>{sim.status}</span>
-        {snap.environment.is_demo && <span className="rounded-full bg-plasma/20 px-2 py-0.5 text-xs text-violet-300">Synthetic demo data</span>}
+        {snap.environment.is_demo && <span className="rounded-full bg-plasma/20 px-2 py-0.5 text-xs text-sky-300">Synthetic demo data</span>}
         <span className="ml-auto text-xs text-slate-400">
           Simulation #{sim.id} · {sim.environment_name} · {formatDate(sim.started_at)} · model v{sim.model_version}
         </span>
@@ -171,7 +171,7 @@ function View({ sim, snap }: { sim: SimulationDetail; snap: Snapshot }) {
                 <span className="h-2.5 w-2.5 rounded-full" style={{ background: STATE_COLORS[s] }} />{s}
               </span>
             ))}
-            <span>White border = direct · cyan/violet = selected node and its trace · red edges carry a loss</span>
+            <span>White border = direct · yellow = selected node · steel-blue = its dependency path · red edges carry a loss</span>
           </div>
 
           <div className="grid gap-3 lg:grid-cols-[1fr_22rem]">

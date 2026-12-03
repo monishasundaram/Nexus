@@ -1,5 +1,6 @@
-import type { SimMetrics, SimResult } from '../types'
+import type { SimResult } from '../types'
 import { amount, hours, score } from './format'
+import { recovery } from './recovery'
 
 function Card({ title, value, sub, tone }: { title: string; value: string; sub?: string; tone?: string }) {
   return (
@@ -9,13 +10,6 @@ function Card({ title, value, sub, tone }: { title: string; value: string; sub?:
       {sub && <div className="mt-1 text-xs text-slate-400">{sub}</div>}
     </div>
   )
-}
-
-function recovery(m: SimMetrics): { value: string; sub: string } {
-  if (m.impact_score === 0) return { value: 'No loss', sub: 'Nothing lost service at the peak step.' }
-  const hoursText = `Impact-hours: ${m.impact_hours} (score × hours, up to the last event change).`
-  if (m.recovered_at !== null) return { value: `At ${hours(m.recovered_at)}`, sub: `Service returns to baseline. ${hoursText}` }
-  return { value: 'Not restored', sub: `Still impacted at the last event change (t=${hours(m.final_time)}). ${hoursText}` }
 }
 
 export default function SummaryCards({ result }: { result: SimResult }) {
@@ -47,7 +41,7 @@ export default function SummaryCards({ result }: { result: SimResult }) {
           </ul>
         )}
       </div>
-      <Card title="Recovery" value={rec.value} sub={rec.sub} tone="text-ok" />
+      <Card title="Recovery" value={rec.value} sub={rec.sub} tone={rec.tone} />
     </div>
   )
 }

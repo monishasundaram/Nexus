@@ -54,9 +54,9 @@ function Inner({ snapshot, results, trace, selected, focusAffected, focusNonce, 
       onNodeClick={(_, n) => onSelect(Number(n.id))}
       onPaneClick={() => onSelect(null)}
     >
-      <Background gap={24} color="#243049" />
+      <Background gap={24} color="#2F383F" />
       <Controls showInteractive={false} />
-      <MiniMap pannable zoomable maskColor="rgba(11,16,32,0.7)" style={{ background: '#111827' }}
+      <MiniMap pannable zoomable maskColor="rgba(13,15,16,0.7)" style={{ background: '#14181B' }}
         nodeColor={(n) => STATE_COLORS[(n as ResultFlowNode).data.result.state]} />
     </ReactFlow>
   )

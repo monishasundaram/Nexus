@@ -101,12 +101,12 @@ function View({ c }: { c: Comparison }) {
           <div style={{ width: '100%', height: 240 }}>
             <ResponsiveContainer>
               <BarChart data={data} margin={{ top: 8, right: 8, bottom: 8, left: 0 }}>
-                <CartesianGrid stroke="#243049" strokeDasharray="3 3" />
+                <CartesianGrid stroke="#2F383F" strokeDasharray="3 3" />
                 <XAxis dataKey="name" stroke="#94A3B8" /><YAxis domain={[0, 1]} stroke="#94A3B8" />
-                <Tooltip contentStyle={{ background: '#111827', border: '1px solid #243049' }} />
+                <Tooltip contentStyle={{ background: '#14181B', border: '1px solid #2F383F' }} />
                 <Legend formatter={(value: string) => <span style={{ color: '#CBD5E1' }}>{value}</span>} />
-                <Bar dataKey="raw" name="Raw (own baseline)" fill="#22D3EE" isAnimationActive={false} />
-                <Bar dataKey="adjusted" name="Adjusted (shared nodes)" fill="#8B5CF6" isAnimationActive={false} />
+                <Bar dataKey="raw" name="Raw (own baseline)" fill="#FFC107" isAnimationActive={false} />
+                <Bar dataKey="adjusted" name="Adjusted (shared nodes)" fill="#7FA6C9" isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -116,12 +116,12 @@ function View({ c }: { c: Comparison }) {
           <div style={{ width: '100%', height: 240 }}>
             <ResponsiveContainer>
               <BarChart data={data} margin={{ top: 8, right: 8, bottom: 8, left: 0 }}>
-                <CartesianGrid stroke="#243049" strokeDasharray="3 3" />
+                <CartesianGrid stroke="#2F383F" strokeDasharray="3 3" />
                 <XAxis dataKey="name" stroke="#94A3B8" /><YAxis allowDecimals={false} stroke="#94A3B8" />
-                <Tooltip contentStyle={{ background: '#111827', border: '1px solid #243049' }} />
+                <Tooltip contentStyle={{ background: '#14181B', border: '1px solid #2F383F' }} />
                 <Legend formatter={(value: string) => <span style={{ color: '#CBD5E1' }}>{value}</span>} />
                 <Bar dataKey="failed" name="Failed" stackId="a" fill="#EF4444" isAnimationActive={false} />
-                <Bar dataKey="degraded" name="Degraded" stackId="a" fill="#F59E0B" isAnimationActive={false} />
+                <Bar dataKey="degraded" name="Degraded" stackId="a" fill="#FB923C" isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -185,7 +185,7 @@ function View({ c }: { c: Comparison }) {
           <span className="flex items-center gap-3 text-xs text-slate-400">
             <span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-ok" />more service</span>
             <span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-danger" />less service</span>
-            <span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-plasma" />only in this run · violet edges are added connections</span>
+            <span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-plasma" />only in this run · steel-blue edges are added connections</span>
           </span>
         </div>
         <div className="overflow-hidden rounded-xl border border-white/10" style={{ height: '60vh', minHeight: 400 }}>
@@ -210,7 +210,7 @@ function View({ c }: { c: Comparison }) {
               {rows.length === 0 && <tr><td colSpan={2 + n} className="px-3 py-6 text-center text-slate-400">No nodes differ between these runs.</td></tr>}
               {rows.map((r) => (
                 <tr key={r.node_id} className="border-t border-white/5">
-                  <td className="px-3 py-1.5 font-medium">{r.name}{!r.in_all && <span className="ml-2 rounded bg-plasma/20 px-1.5 text-xs text-violet-300">not in every run</span>}</td>
+                  <td className="px-3 py-1.5 font-medium">{r.name}{!r.in_all && <span className="ml-2 rounded bg-plasma/20 px-1.5 text-xs text-sky-300">not in every run</span>}</td>
                   <td className="px-3 py-1.5 capitalize text-slate-400">{r.category}</td>
                   {r.levels.map((l, i) => {
                     const ref = r.levels[0]

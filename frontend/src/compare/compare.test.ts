@@ -85,6 +85,6 @@ describe('series text colours', () => {
       return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
     }
     const ratio = (a: string, b: string) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05)
-    for (let i = 0; i < 6; i++) expect(ratio(seriesTextColor(i), '#111827')).toBeGreaterThanOrEqual(4.5)   // WCAG AA for normal text
+    for (let i = 0; i < 6; i++) expect(ratio(seriesTextColor(i), '#1B2024')).toBeGreaterThanOrEqual(4.5)   // WCAG AA for normal text
   })
 })

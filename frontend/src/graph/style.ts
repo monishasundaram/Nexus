@@ -1,14 +1,15 @@
 import type { Category, State } from '../types'
 
+// Node colours. Category hues stay clearly different from each other so the graph can be read at a glance.
 export const CATEGORY_COLORS: Record<Category, string> = {
-  building: '#60A5FA', road: '#94A3B8', electricity: '#FACC15', water: '#38BDF8',
-  drainage: '#2DD4BF', transport: '#8B5CF6', communication: '#F472B6', generic: '#A3A3A3',
+  building: '#5B9BD5', road: '#9AA5B1', electricity: '#F2C94C', water: '#38BDF8',
+  drainage: '#2DD4BF', transport: '#B08968', communication: '#E879A6', generic: '#A3A3A3',
 }
 
 export const STATE_COLORS: Record<State, string> = {
-  operational: '#22C55E', degraded: '#F59E0B', failed: '#EF4444', maintenance: '#8B5CF6',
+  operational: '#4ADE80', degraded: '#FB923C', failed: '#F04438', maintenance: '#7FA6C9',
 }
 
 export const MARK_COLORS = {
-  selected: '#FFFFFF', upstream: '#8B5CF6', downstream: '#22D3EE', issue: '#F59E0B',
+  selected: '#FFFFFF', upstream: '#7FA6C9', downstream: '#FFC107', issue: '#FB923C',
 } as const

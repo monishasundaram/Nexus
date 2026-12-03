@@ -4,7 +4,7 @@ import type { Analysis, MonteCarloResult, Stats } from '../types'
 import { histogramRows, num3 } from './helpers'
 import WarningList from './WarningList'
 
-const TOOLTIP = { background: '#111827', border: '1px solid #243049' }
+const TOOLTIP = { background: '#14181B', border: '1px solid #2F383F' }
 const COLS: (keyof Stats)[] = ['mean', 'std', 'min', 'p5', 'p25', 'p50', 'p75', 'p95', 'max']
 
 function StatRow({ label, s }: { label: string; s: Stats }) {
@@ -85,11 +85,11 @@ export default function McView({ result, nodes }: { result: MonteCarloResult; no
         <div className="h-56">
           <ResponsiveContainer>
             <BarChart data={hist} margin={{ top: 8, right: 16, bottom: 28, left: 0 }}>
-              <CartesianGrid stroke="#243049" strokeDasharray="3 3" />
+              <CartesianGrid stroke="#2F383F" strokeDasharray="3 3" />
               <XAxis dataKey="label" stroke="#94a3b8" fontSize={10} interval={0} angle={-30} textAnchor="end" height={50} />
               <YAxis allowDecimals={false} stroke="#94a3b8" fontSize={11} />
               <Tooltip contentStyle={TOOLTIP} formatter={(v) => [`${v} of ${result.runs} runs`, 'Count']} />
-              <Bar dataKey="count" fill="#22D3EE" isAnimationActive={false} />
+              <Bar dataKey="count" fill="#FFC107" isAnimationActive={false} />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -101,7 +101,7 @@ export default function McView({ result, nodes }: { result: MonteCarloResult; no
         <div style={{ height: 40 + corr.length * 38 }}>
           <ResponsiveContainer>
             <BarChart data={corr} layout="vertical" margin={{ left: 8, right: 16 }}>
-              <CartesianGrid stroke="#243049" strokeDasharray="3 3" />
+              <CartesianGrid stroke="#2F383F" strokeDasharray="3 3" />
               <XAxis type="number" domain={[-1, 1]} stroke="#94a3b8" fontSize={11} />
               <YAxis type="category" dataKey="name" width={190} stroke="#94a3b8" fontSize={11} />
               <Tooltip contentStyle={TOOLTIP} formatter={(v) => (typeof v === 'number' ? num3(v) : '—')} />

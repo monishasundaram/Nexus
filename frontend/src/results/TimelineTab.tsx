@@ -22,13 +22,13 @@ export default function TimelineTab({ timeline, events, peakTime }: {
           <div style={{ width: '100%', height: 240 }}>
             <ResponsiveContainer>
               <LineChart data={data} margin={{ top: 8, right: 16, bottom: 8, left: 0 }}>
-                <CartesianGrid stroke="#243049" strokeDasharray="3 3" />
+                <CartesianGrid stroke="#2F383F" strokeDasharray="3 3" />
                 <XAxis dataKey="time" type="number" domain={['dataMin', 'dataMax']} stroke="#94A3B8"
                   tickFormatter={(v: number) => `${v} h`} />
                 <YAxis domain={[0, 1]} stroke="#94A3B8" />
-                <Tooltip contentStyle={{ background: '#111827', border: '1px solid #243049' }}
+                <Tooltip contentStyle={{ background: '#14181B', border: '1px solid #2F383F' }}
                   formatter={(v) => [score(Number(v)), 'Impact score']} labelFormatter={(t) => `t = ${t} h`} />
-                <Line type="stepAfter" dataKey="score" stroke="#22D3EE" strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
+                <Line type="stepAfter" dataKey="score" stroke="#FFC107" strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
               </LineChart>
             </ResponsiveContainer>
           </div>

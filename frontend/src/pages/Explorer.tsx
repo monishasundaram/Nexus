@@ -146,9 +146,9 @@ function Inner() {
             <ReactFlow key={env.id} nodes={flowNodes} edges={flowEdges} nodeTypes={nodeTypes}
               nodesDraggable={false} nodesConnectable={false} colorMode="dark" minZoom={0.1} fitView
               onNodeClick={(_, n) => setSelected(n.id)} onPaneClick={() => setSelected(null)}>
-              <Background gap={24} color="#243049" />
+              <Background gap={24} color="#2F383F" />
               <Controls showInteractive={false} />
-              <MiniMap pannable zoomable maskColor="rgba(11,16,32,0.7)" style={{ background: '#111827' }}
+              <MiniMap pannable zoomable maskColor="rgba(13,15,16,0.7)" style={{ background: '#14181B' }}
                 nodeColor={(n) => CATEGORY_COLORS[(n.data as InfraData).node.category]} />
             </ReactFlow>
           ) : <div className="p-6 text-slate-400">Loading graph…</div>}

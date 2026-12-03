@@ -19,9 +19,9 @@ export default function DiffGraph({ snapshot, rows, refIdx, selIdx, dimUnchanged
   return (
     <ReactFlow nodes={graph.nodes} edges={graph.edges} nodeTypes={diffNodeTypes} nodesDraggable={false}
       nodesConnectable={false} elementsSelectable={false} colorMode="dark" minZoom={0.1} fitView>
-      <Background gap={24} color="#243049" />
+      <Background gap={24} color="#2F383F" />
       <Controls showInteractive={false} />
-      <MiniMap pannable zoomable maskColor="rgba(11,16,32,0.7)" style={{ background: '#111827' }}
+      <MiniMap pannable zoomable maskColor="rgba(13,15,16,0.7)" style={{ background: '#14181B' }}
         nodeColor={(n) => DIFF_COLORS[(n.data as { status: keyof typeof DIFF_COLORS }).status]} />
     </ReactFlow>
   )
