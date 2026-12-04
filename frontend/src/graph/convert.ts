@@ -19,7 +19,7 @@ export function toFlowNode(n: NexusNode, extra: Omit<InfraData, 'node'> = {}): I
 }
 
 export function toFlowEdge(e: NexusEdge, color?: string, dim = false): NexusFlowEdge {
-  const stroke = color ?? (e.relationship_type === 'backup' ? '#7FA6C9' : '#64748B')
+  const stroke = color ?? (e.relationship_type === 'backup' ? '#4F46E5' : '#64748B')
   return {
     id: String(e.id),
     source: String(e.source_id),

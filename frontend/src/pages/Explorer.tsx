@@ -144,11 +144,11 @@ function Inner() {
         <div className="overflow-hidden rounded-xl border border-white/10" style={{ height: '70vh', minHeight: 420 }}>
           {env ? (
             <ReactFlow key={env.id} nodes={flowNodes} edges={flowEdges} nodeTypes={nodeTypes}
-              nodesDraggable={false} nodesConnectable={false} colorMode="dark" minZoom={0.1} fitView
+              nodesDraggable={false} nodesConnectable={false} colorMode="light" minZoom={0.1} fitView
               onNodeClick={(_, n) => setSelected(n.id)} onPaneClick={() => setSelected(null)}>
-              <Background gap={24} color="#2F383F" />
+              <Background gap={24} color="#E1DBCF" />
               <Controls showInteractive={false} />
-              <MiniMap pannable zoomable maskColor="rgba(13,15,16,0.7)" style={{ background: '#14181B' }}
+              <MiniMap pannable zoomable maskColor="rgba(244,241,234,0.7)" style={{ background: '#FFFFFF' }}
                 nodeColor={(n) => CATEGORY_COLORS[(n.data as InfraData).node.category]} />
             </ReactFlow>
           ) : <div className="p-6 text-slate-400">Loading graph…</div>}

@@ -70,7 +70,7 @@ def render_pdf(report: dict) -> bytes:
     body = ParagraphStyle("b", parent=ss["BodyText"], fontSize=9, leading=12)
     small = ParagraphStyle("s", parent=body, fontSize=7.5, leading=9.5)
     h1 = ParagraphStyle("h1", parent=ss["Title"], fontSize=17, leading=21, alignment=0)
-    h2 = ParagraphStyle("h2", parent=ss["Heading2"], fontSize=12.5, spaceBefore=10, spaceAfter=4, textColor=colors.HexColor("#8A5A00"))
+    h2 = ParagraphStyle("h2", parent=ss["Heading2"], fontSize=12.5, spaceBefore=10, spaceAfter=4, textColor=colors.HexColor("#0F766E"))
     warn = ParagraphStyle("w", parent=body, backColor=colors.HexColor("#FEF3C7"), borderPadding=4, textColor=colors.HexColor("#78350F"))
 
     def P(text, style=body):

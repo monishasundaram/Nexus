@@ -171,7 +171,7 @@ function View({ sim, snap }: { sim: SimulationDetail; snap: Snapshot }) {
                 <span className="h-2.5 w-2.5 rounded-full" style={{ background: STATE_COLORS[s] }} />{s}
               </span>
             ))}
-            <span>White border = direct · yellow = selected node · steel-blue = its dependency path · red edges carry a loss</span>
+            <span>Dark border = direct · teal = selected node · indigo = its dependency path · red edges carry a loss</span>
           </div>
 
           <div className="grid gap-3 lg:grid-cols-[1fr_22rem]">

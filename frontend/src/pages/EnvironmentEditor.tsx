@@ -240,13 +240,13 @@ function Editor() {
             onEdgeClick={(_, e) => setSelected({ kind: 'edge', id: e.id })}
             onPaneClick={() => { setSelected(null); setIssueIds(new Set()) }}
             deleteKeyCode={null}
-            colorMode="dark"
+            colorMode="light"
             minZoom={0.1}
             fitView
           >
-            <Background gap={24} color="#2F383F" />
+            <Background gap={24} color="#E1DBCF" />
             <Controls />
-            <MiniMap pannable zoomable maskColor="rgba(13,15,16,0.7)" style={{ background: '#14181B' }}
+            <MiniMap pannable zoomable maskColor="rgba(244,241,234,0.7)" style={{ background: '#FFFFFF' }}
               nodeColor={(n) => CATEGORY_COLORS[(n.data as InfraData).node.category]} />
           </ReactFlow>
         </div>
