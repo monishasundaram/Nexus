@@ -18,10 +18,10 @@ export default function DiffGraph({ snapshot, rows, refIdx, selIdx, dimUnchanged
     [snapshot, rows, refIdx, selIdx, dimUnchanged])
   return (
     <ReactFlow nodes={graph.nodes} edges={graph.edges} nodeTypes={diffNodeTypes} nodesDraggable={false}
-      nodesConnectable={false} elementsSelectable={false} colorMode="light" minZoom={0.1} fitView>
-      <Background gap={24} color="#E1DBCF" />
+      nodesConnectable={false} elementsSelectable={false} colorMode="dark" minZoom={0.1} fitView>
+      <Background gap={24} color="#3A332E" />
       <Controls showInteractive={false} />
-      <MiniMap pannable zoomable maskColor="rgba(244,241,234,0.7)" style={{ background: '#FFFFFF' }}
+      <MiniMap pannable zoomable maskColor="rgba(20,18,17,0.7)" style={{ background: '#221E1B' }}
         nodeColor={(n) => DIFF_COLORS[(n.data as { status: keyof typeof DIFF_COLORS }).status]} />
     </ReactFlow>
   )

@@ -65,7 +65,7 @@ describe('buildDiffGraph', () => {
     const g = buildDiffGraph(snap, rows, 0, 1, false)
     expect(g.nodes.map((n) => n.data.status)).toEqual(['same', 'better', 'new'])
     expect(g.nodes[2].data.added).toBe(true)
-    expect(DIFF_COLORS.better).toBe('#16A34A')
+    expect(DIFF_COLORS.better).toBe('#4ADE80')
   })
   it('dims only unchanged nodes when asked', () => {
     expect(buildDiffGraph(snap, rows, 0, 1, true).nodes.map((n) => n.data.dim)).toEqual([true, false, false])
@@ -85,6 +85,6 @@ describe('series text colours', () => {
       return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
     }
     const ratio = (a: string, b: string) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05)
-    for (let i = 0; i < 6; i++) expect(ratio(seriesTextColor(i), '#FFFFFF')).toBeGreaterThanOrEqual(4.5)   // WCAG AA for normal text
+    for (let i = 0; i < 6; i++) expect(ratio(seriesTextColor(i), '#221E1B')).toBeGreaterThanOrEqual(4.5)   // WCAG AA for normal text
   })
 })

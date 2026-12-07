@@ -101,12 +101,12 @@ function View({ c }: { c: Comparison }) {
           <div style={{ width: '100%', height: 240 }}>
             <ResponsiveContainer>
               <BarChart data={data} margin={{ top: 8, right: 8, bottom: 8, left: 0 }}>
-                <CartesianGrid stroke="#E1DBCF" strokeDasharray="3 3" />
-                <XAxis dataKey="name" stroke="#78716C" /><YAxis domain={[0, 1]} stroke="#78716C" />
-                <Tooltip contentStyle={{ background: '#FFFFFF', border: '1px solid #E1DBCF' }} />
-                <Legend formatter={(value: string) => <span style={{ color: '#44403C' }}>{value}</span>} />
-                <Bar dataKey="raw" name="Raw (own baseline)" fill="#0F766E" isAnimationActive={false} />
-                <Bar dataKey="adjusted" name="Adjusted (shared nodes)" fill="#4F46E5" isAnimationActive={false} />
+                <CartesianGrid stroke="#3A332E" strokeDasharray="3 3" />
+                <XAxis dataKey="name" stroke="#A89F94" /><YAxis domain={[0, 1]} stroke="#A89F94" />
+                <Tooltip contentStyle={{ background: '#221E1B', border: '1px solid #3A332E' }} />
+                <Legend formatter={(value: string) => <span style={{ color: '#D6CEC3' }}>{value}</span>} />
+                <Bar dataKey="raw" name="Raw (own baseline)" fill="#EBA574" isAnimationActive={false} />
+                <Bar dataKey="adjusted" name="Adjusted (shared nodes)" fill="#B8A4F5" isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -116,12 +116,12 @@ function View({ c }: { c: Comparison }) {
           <div style={{ width: '100%', height: 240 }}>
             <ResponsiveContainer>
               <BarChart data={data} margin={{ top: 8, right: 8, bottom: 8, left: 0 }}>
-                <CartesianGrid stroke="#E1DBCF" strokeDasharray="3 3" />
-                <XAxis dataKey="name" stroke="#78716C" /><YAxis allowDecimals={false} stroke="#78716C" />
-                <Tooltip contentStyle={{ background: '#FFFFFF', border: '1px solid #E1DBCF' }} />
-                <Legend formatter={(value: string) => <span style={{ color: '#44403C' }}>{value}</span>} />
-                <Bar dataKey="failed" name="Failed" stackId="a" fill="#DC2626" isAnimationActive={false} />
-                <Bar dataKey="degraded" name="Degraded" stackId="a" fill="#D97706" isAnimationActive={false} />
+                <CartesianGrid stroke="#3A332E" strokeDasharray="3 3" />
+                <XAxis dataKey="name" stroke="#A89F94" /><YAxis allowDecimals={false} stroke="#A89F94" />
+                <Tooltip contentStyle={{ background: '#221E1B', border: '1px solid #3A332E' }} />
+                <Legend formatter={(value: string) => <span style={{ color: '#D6CEC3' }}>{value}</span>} />
+                <Bar dataKey="failed" name="Failed" stackId="a" fill="#F87171" isAnimationActive={false} />
+                <Bar dataKey="degraded" name="Degraded" stackId="a" fill="#F2B63D" isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -185,7 +185,7 @@ function View({ c }: { c: Comparison }) {
           <span className="flex items-center gap-3 text-xs text-slate-400">
             <span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-ok" />more service</span>
             <span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-danger" />less service</span>
-            <span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-plasma" />only in this run · indigo edges are added connections</span>
+            <span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-plasma" />only in this run · lilac edges are added connections</span>
           </span>
         </div>
         <div className="overflow-hidden rounded-xl border border-white/10" style={{ height: '60vh', minHeight: 400 }}>

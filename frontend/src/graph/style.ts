@@ -1,15 +1,15 @@
 import type { Category, State } from '../types'
 
-// Node colours, tuned for a light background. Category hues stay clearly different from each other.
+// Node colours, tuned for a warm charcoal background. Category hues stay clearly different from each other.
 export const CATEGORY_COLORS: Record<Category, string> = {
-  building: '#2563EB', road: '#78716C', electricity: '#CA8A04', water: '#0284C7',
-  drainage: '#0D9488', transport: '#9333EA', communication: '#DB2777', generic: '#737373',
+  building: '#6EA8FE', road: '#A8A29E', electricity: '#F2C94C', water: '#38BDF8',
+  drainage: '#2DD4BF', transport: '#C79B6D', communication: '#F472B6', generic: '#9CA3AF',
 }
 
 export const STATE_COLORS: Record<State, string> = {
-  operational: '#16A34A', degraded: '#D97706', failed: '#DC2626', maintenance: '#6366F1',
+  operational: '#4ADE80', degraded: '#F2B63D', failed: '#F87171', maintenance: '#9D8DF1',
 }
 
 export const MARK_COLORS = {
-  selected: '#1C1917', upstream: '#4F46E5', downstream: '#0F766E', issue: '#D97706',
+  selected: '#F5F0E8', upstream: '#B8A4F5', downstream: '#EBA574', issue: '#F2B63D',
 } as const

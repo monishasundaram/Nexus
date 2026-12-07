@@ -1,41 +1,35 @@
 @import "tailwindcss";
 
 /*
-  Warm Paper theme (light).
-  Warm stone paper, white cards with soft shadows, serif headings, deep teal accent.
-  Two tricks keep the rest of the code unchanged:
-  * --color-white is redefined as warm ink, so every white-tinted overlay in the code (border-white/10, bg-white/5)
-    becomes a soft ink tint on this light background.
-  * The slate text scale is inverted (100 = darkest ... 500 = lightest) so text-slate-100..500 stay readable.
-  Text colours keep at least 4.5:1 contrast (checked by tools/browser_audit.py).
+  Obsidian Copper theme (dark).
+  Warm charcoal (brown-black, never blue), soft cards with gentle shadows, serif headings, copper accent, lilac secondary.
+  Same typography and rounded shapes as the Warm Paper light theme.
+  Text colours keep at least 4.5:1 contrast on every panel and tint (checked by tools/browser_audit.py).
 */
 @theme {
-  --color-navy: #F4F1EA;      /* page paper */
-  --color-surface: #FBF9F5;   /* sidebar, top bar, section wrappers */
-  --color-card: #FFFFFF;      /* panels */
-  --color-field: #FFFFFF;     /* inputs and buttons */
-  --color-steel: #E1DBCF;     /* panel borders */
-  --color-line: #8F887E;      /* input and button outlines (3:1 on white) */
-  --color-accent: #0B5E57;
-  --color-onaccent: #FFFFFF;  /* text on accent buttons */
-  --color-plasma: #4F46E5;
-  --color-danger: #A51616;
-  --color-warn: #92400E;
-  --color-ok: #166534;
+  --color-navy: #141211;      /* page */
+  --color-surface: #1A1715;   /* sidebar, top bar, section wrappers */
+  --color-card: #221E1B;      /* panels */
+  --color-field: #151311;     /* inputs: slightly inset */
+  --color-steel: #3A332E;     /* panel borders */
+  --color-line: #8A8077;      /* input and button outlines */
+  --color-accent: #EBA574;    /* copper */
+  --color-onaccent: #1A1210;  /* text on copper buttons */
+  --color-plasma: #B8A4F5;    /* lilac */
+  --color-danger: #FA8E8E;
+  --color-warn: #EAB308;
+  --color-ok: #4ADE80;
 
-  --color-white: #1C1917;     /* warm ink: see the note above */
-  --color-slate-100: #1C1917;
-  --color-slate-200: #292524;
-  --color-slate-300: #44403C;
-  --color-slate-400: #57534E;
-  --color-slate-500: #6B655E;
+  /* warm text scale (slate-100 = brightest) */
+  --color-slate-100: #F1ECE4;
+  --color-slate-200: #E3DDD3;
+  --color-slate-300: #C9C1B6;
+  --color-slate-400: #A89F94;
+  --color-slate-500: #9A9185;
 
-  /* tinted-banner text colours that were light on dark panels */
-  --color-amber-200: #92400E;
-  --color-red-200: #991B1B;
-  --color-red-400: #A51616;
-  --color-sky-300: #4338CA;
-  --color-violet-300: #4338CA;
+  --color-red-400: #FCA5A5;
+  --color-sky-300: #CFC2FB;
+  --color-violet-300: #CFC2FB;
 
   --radius-md: 0.5rem;
   --radius-lg: 0.65rem;
@@ -50,24 +44,23 @@
 body {
   margin: 0;
   background-color: var(--color-navy);
-  background-image: radial-gradient(1100px 520px at 100% -8%, rgba(15, 118, 110, 0.09), transparent 62%);
+  background-image: radial-gradient(1100px 520px at 100% -8%, rgba(235, 165, 116, 0.08), transparent 62%);
   background-attachment: fixed;
-  color: #1C1917;
+  color: #F1ECE4;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
 
-/* Serif headings give it an editorial, report-like feel */
 h1, h2, h3 {
   font-family: var(--font-serif);
   font-weight: 700;
   letter-spacing: -0.01em;
 }
 
-/* Panels: white, hairline border, soft shadow */
+/* Panels: soft charcoal with a faint top highlight and deep shadow */
 .bg-card {
   border-color: var(--color-steel);
-  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.05), 0 8px 20px -12px rgba(28, 25, 23, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 10px 24px -14px rgba(0, 0, 0, 0.7);
 }
 
 :focus-visible {
@@ -77,26 +70,27 @@ h1, h2, h3 {
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #CFC8BA #FBF9F5;
+  scrollbar-color: #5A5048 #1A1715;
 }
 
 /* React Flow controls and minimap, matched to the panels */
 .react-flow__controls {
-  box-shadow: 0 1px 3px rgba(28, 25, 23, 0.15);
+  box-shadow: none;
   border: 1px solid var(--color-steel);
 }
 .react-flow__controls-button {
-  background: #FFFFFF;
+  background: var(--color-surface);
   border-bottom: 1px solid var(--color-steel);
-  fill: #44403C;
-  color: #44403C;
+  fill: #C9C1B6;
+  color: #C9C1B6;
 }
 .react-flow__controls-button:hover {
-  background: var(--color-surface);
+  background: var(--color-card);
   fill: var(--color-accent);
 }
 .react-flow__attribution {
   background: transparent !important;
+  opacity: 0.6;
 }
 .react-flow__minimap {
   border: 1px solid var(--color-steel);

@@ -1,10 +1,10 @@
 import type { Comparison } from '../types'
 
-export const SERIES_COLORS = ['#0F766E', '#4F46E5', '#D97706', '#16A34A', '#DB2777', '#78716C']
+export const SERIES_COLORS = ['#EBA574', '#B8A4F5', '#F2B63D', '#4ADE80', '#F472B6', '#A8A29E']
 export const seriesColor = (i: number) => SERIES_COLORS[i % SERIES_COLORS.length]
 
 /** Lighter versions of the same hues, for TEXT on dark backgrounds (the strong colours are fine for fills and borders). */
-const SERIES_TEXT = ['#0F766E', '#4338CA', '#B45309', '#15803D', '#9D174D', '#44403C']
+const SERIES_TEXT = ['#EBA574', '#D5C9FB', '#F7CF76', '#86EFAC', '#F9A8D4', '#D6CEC3']
 export const seriesTextColor = (i: number) => SERIES_TEXT[i % SERIES_TEXT.length]
 
 /** Formats one metric cell. Rows differ in precision; a missing recovery time means "not restored". */

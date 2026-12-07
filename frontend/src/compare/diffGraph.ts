@@ -6,8 +6,8 @@ export type DiffStatus = 'better' | 'worse' | 'same' | 'new'
 export type DiffData = { name: string; category: Category; ref: number | null; sel: number | null; status: DiffStatus; added: boolean; dim: boolean }
 export type DiffFlowNode = Node<DiffData, 'diff'>
 
-export const DIFF_COLORS = { better: '#16A34A', worse: '#DC2626', same: 'rgba(28,25,23,0.22)', new: '#4F46E5' } as const
-export const EDGE = { base: '#64748B', added: '#4F46E5', modified: '#D97706' } as const
+export const DIFF_COLORS = { better: '#4ADE80', worse: '#F87171', same: 'rgba(255,255,255,0.14)', new: '#B8A4F5' } as const
+export const EDGE = { base: '#8A8077', added: '#B8A4F5', modified: '#F2B63D' } as const
 
 export function statusOf(ref: number | null, sel: number | null): DiffStatus {
   if (ref === null) return 'new'

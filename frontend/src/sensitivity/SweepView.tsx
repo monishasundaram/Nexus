@@ -7,7 +7,7 @@ import {
 } from './helpers'
 import WarningList from './WarningList'
 
-const TOOLTIP = { background: '#FFFFFF', border: '1px solid #E1DBCF' }
+const TOOLTIP = { background: '#221E1B', border: '1px solid #3A332E' }
 
 function ParamCard({ param, result, nodes }: { param: SweepParamResult; result: SweepResult; nodes: Analysis['nodes'] }) {
   const [metric, setMetric] = useState(defaultMetric(param.kind))
@@ -41,16 +41,16 @@ function ParamCard({ param, result, nodes }: { param: SweepParamResult; result: 
       <div className="h-60">
         <ResponsiveContainer>
           <LineChart data={data} margin={{ top: 22, right: 16, bottom: 4, left: 0 }}>
-            <CartesianGrid stroke="#E1DBCF" strokeDasharray="3 3" />
-            <XAxis type="number" dataKey="x" domain={[lo, hi]} stroke="#78716C" fontSize={11}
-              label={{ value: `${param.label}${unit ? ` (${unit.trim()})` : ''}`, position: 'insideBottom', offset: -2, fill: '#78716C', fontSize: 11 }} />
-            <YAxis stroke="#78716C" fontSize={11} domain={metric === 'impact_score' ? [0, 1] : ['auto', 'auto']} />
+            <CartesianGrid stroke="#3A332E" strokeDasharray="3 3" />
+            <XAxis type="number" dataKey="x" domain={[lo, hi]} stroke="#A89F94" fontSize={11}
+              label={{ value: `${param.label}${unit ? ` (${unit.trim()})` : ''}`, position: 'insideBottom', offset: -2, fill: '#A89F94', fontSize: 11 }} />
+            <YAxis stroke="#A89F94" fontSize={11} domain={metric === 'impact_score' ? [0, 1] : ['auto', 'auto']} />
             <Tooltip contentStyle={TOOLTIP} formatter={(v) => (typeof v === 'number' ? num3(v) : '—')} labelFormatter={(x) => `Value ${x}`} />
             {param.baseline_value !== null && (
-              <ReferenceLine x={param.baseline_value} stroke="#4F46E5" strokeDasharray="4 4"
-                label={{ value: 'current', fill: '#4338CA', fontSize: 11, position: 'top' }} />
+              <ReferenceLine x={param.baseline_value} stroke="#B8A4F5" strokeDasharray="4 4"
+                label={{ value: 'current', fill: '#CFC2FB', fontSize: 11, position: 'top' }} />
             )}
-            <Line type="monotone" dataKey="y" stroke="#0F766E" strokeWidth={2} dot={{ r: 3 }} connectNulls={false} isAnimationActive={false} />
+            <Line type="monotone" dataKey="y" stroke="#EBA574" strokeWidth={2} dot={{ r: 3 }} connectNulls={false} isAnimationActive={false} />
           </LineChart>
         </ResponsiveContainer>
       </div>
@@ -135,11 +135,11 @@ export default function SweepView({ result, nodes }: { result: SweepResult; node
           <div style={{ height: 40 + rank.length * 38 }}>
             <ResponsiveContainer>
               <BarChart data={rank} layout="vertical" margin={{ left: 8, right: 16 }}>
-                <CartesianGrid stroke="#E1DBCF" strokeDasharray="3 3" />
-                <XAxis type="number" domain={[0, 1]} stroke="#78716C" fontSize={11} />
-                <YAxis type="category" dataKey="name" width={190} stroke="#78716C" fontSize={11} />
+                <CartesianGrid stroke="#3A332E" strokeDasharray="3 3" />
+                <XAxis type="number" domain={[0, 1]} stroke="#A89F94" fontSize={11} />
+                <YAxis type="category" dataKey="name" width={190} stroke="#A89F94" fontSize={11} />
                 <Tooltip contentStyle={TOOLTIP} formatter={(v) => (typeof v === 'number' ? num3(v) : '—')} />
-                <Bar dataKey="range" name="Impact score range" fill="#4F46E5" isAnimationActive={false} />
+                <Bar dataKey="range" name="Impact score range" fill="#B8A4F5" isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>

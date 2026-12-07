@@ -16,7 +16,7 @@ export interface GraphOptions {
   focusAffected: boolean
 }
 
-export const EDGE_COLORS = { base: '#64748B', spread: '#DC2626', path: '#0F766E' } as const
+export const EDGE_COLORS = { base: '#8A8077', spread: '#F87171', path: '#EBA574' } as const
 
 export function buildGraph(snapshot: Snapshot, results: NodeResult[], opts: GraphOptions) {
   const byId = new Map(results.map((r) => [r.node_id, r]))
