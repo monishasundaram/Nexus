@@ -368,7 +368,7 @@ Requirement-by-requirement status: [`docs/acceptance-checklist.md`](docs/accepta
 
 ## Roadmap
 
-Not built yet:
+Future Scopes:
 
 - [ ] Background job queue for long analyses
 - [ ] User accounts
