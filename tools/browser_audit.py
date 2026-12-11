@@ -10,6 +10,7 @@ and analysis pages have something to show; a page with no data shows a message, 
 
 Usage:   python tools/browser_audit.py            (checks 1280, 768 and 390 pixel wide screens)
 Env:     NEXUS_URL (default http://127.0.0.1:5173)   AXE_JS (path to axe.min.js)
+         NEXUS_CHROMIUM (optional path to a Chromium binary, for machines where `playwright install` cannot download one)
 Exit code 0 means no violations, no sideways scrolling and no JavaScript errors.
 """
 import os
@@ -31,7 +32,8 @@ def main() -> int:
     problems: list[str] = []
     errors: list[str] = []
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        chromium_path = os.getenv("NEXUS_CHROMIUM")
+        browser = p.chromium.launch(executable_path=chromium_path, args=["--no-sandbox"]) if chromium_path else p.chromium.launch()
         page = browser.new_page()
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: errors.append(m.text[:120]) if m.type == "error" else None)

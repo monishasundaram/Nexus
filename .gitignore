@@ -6,3 +6,4 @@ dist/
 .env
 backend/storage/
 *.patch
+e2e/artifacts/

@@ -4,5 +4,6 @@ import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  server: { proxy: { '/api': 'http://localhost:8000' } },
+  // NEXUS_API_URL lets the end-to-end tests point the dev server at a backend on another port.
+  server: { proxy: { '/api': process.env.NEXUS_API_URL ?? 'http://localhost:8000' } },
 })

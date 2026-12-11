@@ -55,6 +55,7 @@ backend/app/        config, database, models, schemas, security, envfile, assist
 backend/tests/      pytest suite (engine, API, security, end-to-end workflow)
 backend/scripts/    generators for docs/api.md and docs/database.md
 frontend/src/       api, components, pages, graph, results, scenarios, compare, sensitivity, reports
-tools/              browser_audit.py (accessibility, responsiveness, JavaScript errors)
+e2e/                Playwright click-through tests (real backend, frontend and browser)
+tools/              browser_audit.py (accessibility, responsiveness, JavaScript errors), seed_demo.py
 docs/               documentation
 ```

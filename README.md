@@ -278,6 +278,7 @@ npm run build       # production build
 | Security | Headers, host check, body and rate limits, safe errors, path traversal, CSV formula injection, key never leaking |
 | End to end | One test walks the whole product on a graph with hand-worked answers |
 | Browser | `tools/browser_audit.py` checks every page for WCAG 2.1 A/AA violations, sideways scrolling and JavaScript errors at 1280, 768 and 390 px |
+| End to end | `pytest e2e` drives a real browser through the graph editor, scenario forms, runs, comparison, sensitivity sweep, reports and explanations (setup at the top of `e2e/conftest.py`) |
 
 Latest results: [`docs/test-results.md`](docs/test-results.md). The browser audit needs `playwright` and `axe-core`; setup is at the top of [`tools/browser_audit.py`](tools/browser_audit.py).
 
@@ -300,7 +301,8 @@ nexus/
 │   └── tests/           pytest suite
 ├── frontend/src/
 │   └── api/  components/  pages/  graph/  results/  scenarios/  compare/  sensitivity/  reports/
-├── tools/               browser_audit.py
+├── e2e/                 Playwright click-through tests
+├── tools/               browser_audit.py, seed_demo.py
 └── docs/                documentation and images
 ```
 
