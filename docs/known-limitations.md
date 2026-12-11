@@ -13,7 +13,7 @@
 * The rate limiter is in memory and per process (a restart clears it; several server processes would each count separately).
 * Analyses and report generation run **inside the request** with a 20-second budget; there is no background job queue. Very large jobs are refused, not queued.
 * Report files are stored on the server's disk; there is no per-user protection of downloads (see the first point).
-* SQLite is used. The schema avoids SQLite-only features, but **it has never been run on PostgreSQL**.
+* SQLite is the default. The suite (307 tests) and the migrations (up, down one, up) were run on **PostgreSQL 16** with the `psycopg2` driver (set `TEST_DATABASE_URL`; see `backend/requirements-postgres.txt`). The `psycopg` v3 driver crashed on the pinned SQLAlchemy 2.1.6 while reading the server version, so it is not supported yet. CI for PostgreSQL is written but has not yet run on GitHub.
 * Backups and data export are manual (copy `nexus.db` and `storage/reports`).
 
 ## Features not built

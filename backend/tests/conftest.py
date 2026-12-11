@@ -1,3 +1,5 @@
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
@@ -9,21 +11,37 @@ from app.database import Base, get_db
 from app.main import app
 
 
-@pytest.fixture()
-def client():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", "")  # e.g. postgresql+psycopg2://user:pw@host/db ; empty = in-memory SQLite
 
-    @event.listens_for(engine, "connect")
+
+def _make_engine():
+    """In-memory SQLite by default; a real database when TEST_DATABASE_URL points at one (used by the PostgreSQL CI job)."""
+    if TEST_DATABASE_URL and not TEST_DATABASE_URL.startswith("sqlite"):
+        eng = create_engine(TEST_DATABASE_URL)
+        Base.metadata.drop_all(eng)  # every test starts from an empty schema
+        Base.metadata.create_all(eng)
+        return eng
+    eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+
+    @event.listens_for(eng, "connect")
     def _fk(conn, _):
         cur = conn.cursor()
         cur.execute("PRAGMA foreign_keys=ON")
         cur.close()
 
-    Base.metadata.create_all(engine)
+    Base.metadata.create_all(eng)
+    return eng
+
+
+@pytest.fixture()
+def client():
+    engine = _make_engine()
     Session = sessionmaker(bind=engine, autoflush=False)
+    opened = []  # some tests pull a session straight from the override and never close it; PostgreSQL then blocks DROP TABLE
 
     def override():
         db = Session()
+        opened.append(db)
         try:
             yield db
         finally:
@@ -33,6 +51,8 @@ def client():
     with TestClient(app, base_url="http://localhost") as c:
         yield c
     app.dependency_overrides.clear()
+    for db in opened:
+        db.close()
     engine.dispose()
 
 

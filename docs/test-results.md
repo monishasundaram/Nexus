@@ -51,3 +51,17 @@ checked 15 pages at 390px
 No accessibility violations, no sideways scrolling, no JavaScript errors.
 exit 0
 ```
+
+## Phase 1 (2.0 foundation): PostgreSQL run, recorded in a sandbox (Linux, Python 3.12, PostgreSQL 16.16)
+| Check | Result |
+|---|---|
+| Baseline before changes | 307 backend passed, 93 frontend passed, `tsc` and `oxlint` clean, build succeeds, head `49854dc67105` |
+| `pytest -q` on SQLite | 307 passed |
+| `pytest -q` on PostgreSQL 16 (`TEST_DATABASE_URL`, psycopg2) | 307 passed; traffic confirmed on the server (commit counter 7 to 467 in a partial run) |
+| Migrations on PostgreSQL | upgrade, downgrade one, re-upgrade verified with 21 nodes and 50 edges present before and after |
+| Not run | GitHub Actions itself, the browser audit, Playwright (not written yet), Windows |
+
+Faults found: the first PostgreSQL run only looked green because the test fixture always used in-memory SQLite, so a database
+URL had no effect. Once the fixture honoured `TEST_DATABASE_URL`, the run hung: some tests take a session from the dependency
+override and never close it, and PostgreSQL then blocks `DROP TABLE` on its open transaction. The fixture now closes every
+session it handed out. No application code needed to change.
